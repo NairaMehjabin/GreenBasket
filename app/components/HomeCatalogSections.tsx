@@ -1,12 +1,305 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import GroceryCard from './GroceryCard';
 import type { Product } from '@/types/product';
 
 interface HomeCatalogSectionsProps {
   onAddToCart?: (product: Product) => void;
+}
+
+const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
+const CELL_SIZE = 6;
+const CATALOG_CONTENT_WIDTH = 1152;
+const GUTTER_MIN_VIEWPORT = 1280;
+
+interface AsciiCell {
+  x: number;
+  y: number;
+  char: string;
+  color: string;
+  haloColor: string;
+  isDense: boolean;
+}
+
+interface CatalogTileConfig {
+  src: string;
+  width: number;
+  tiltDeg: number;
+  getPosition: (w: number, h: number, tileWidth: number, tileHeight: number) => {
+    x: number;
+    y: number;
+  };
+}
+
+interface AsciiTile {
+  cells: AsciiCell[];
+  width: number;
+  height: number;
+  baseTiltRad: number;
+  swayAmpRad: number;
+  swaySpeed: number;
+  phase: number;
+  getPosition: CatalogTileConfig['getPosition'];
+}
+
+const CATALOG_ASCII_CONFIGS: CatalogTileConfig[] = [
+  {
+    // Strawberry milk: left gutter beside Featured header / row 1
+    src: '/assets/strawberry-milk.png',
+    width: 175,
+    tiltDeg: -8.5,
+    getPosition: (w) => ({
+      x: Math.max(8, (w - CATALOG_CONTENT_WIDTH) * 0.5 - 155),
+      y: 76,
+    }),
+  },
+    {
+    // Cherry: a bit higher than the lower Special Offers spot
+    src: '/assets/cherry.png',
+    width: 165,
+    tiltDeg: 6.5,
+    getPosition: (w, h, tw, th) => ({
+      x: Math.min(w - tw - 6, (w + CATALOG_CONTENT_WIDTH) * 0.5 - 12),
+      y: Math.min(h - th - 180, Math.max(320, h * 0.42)),
+    }),
+  },
+  {
+    // Spinach: left gutter near mid-catalog / Special Offers transition
+    src: '/assets/spinach.png',
+    width: 210,
+    tiltDeg: -4.5,
+    getPosition: (w, h, _tw, th) => ({
+      x: Math.max(6, (w - CATALOG_CONTENT_WIDTH) * 0.5 - 185),
+      y: Math.min(h - th - 40, Math.max(460, h * 0.52)),
+    }),
+  },
+  {
+    // Pear: right gutter beside Special Offers
+    src: '/assets/pear.png',
+    width: 215,
+    tiltDeg: 7.5,
+    getPosition: (w, h, tw, th) => ({
+      x: Math.min(w - tw - 6, (w + CATALOG_CONTENT_WIDTH) * 0.5 - 24),
+      y: Math.max(520, h - th - 96),
+    }),
+  },
+];
+
+function popColor(r: number, g: number, b: number): { ink: string; halo: string } {
+  const gray = (r + g + b) / 3;
+  const satBoost = 2.25;
+  const sr = gray + (r - gray) * satBoost;
+  const sg = gray + (g - gray) * satBoost;
+  const sb = gray + (b - gray) * satBoost;
+
+  const contrastLift = (v: number) => {
+    const norm = Math.max(0, Math.min(255, v)) / 255;
+    const sCurve =
+      norm < 0.5
+        ? Math.pow(norm * 2, 1.35) * 0.5
+        : 1 - Math.pow((1 - norm) * 2, 1.35) * 0.5;
+    const boosted = Math.max(0.03, Math.min(1, sCurve * 1.12 - 0.04));
+    return Math.round(boosted * 255);
+  };
+
+  const ir = contrastLift(sr);
+  const ig = contrastLift(sg);
+  const ib = contrastLift(sb);
+
+  const hr = Math.min(255, Math.round(ir * 0.14 + 255 * 0.86));
+  const hg = Math.min(255, Math.round(ig * 0.14 + 253 * 0.86));
+  const hb = Math.min(255, Math.round(ib * 0.14 + 245 * 0.86));
+
+  return {
+    ink: `rgb(${ir}, ${ig}, ${ib})`,
+    halo: `rgb(${hr}, ${hg}, ${hb})`,
+  };
+}
+
+function buildAsciiCellsFromImage(
+  img: HTMLImageElement,
+  targetWidth: number
+): { cells: AsciiCell[]; width: number; height: number } {
+  const aspect = img.height / img.width || 1;
+  const width = targetWidth;
+  const height = Math.max(90, Math.round(width * aspect));
+
+  const cols = Math.floor(width / CELL_SIZE);
+  const rows = Math.floor(height / CELL_SIZE);
+
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = cols;
+  offCanvas.height = rows;
+  const offCtx = offCanvas.getContext('2d');
+  if (!offCtx) return { cells: [], width, height };
+
+  offCtx.drawImage(img, 0, 0, cols, rows);
+  const data = offCtx.getImageData(0, 0, cols, rows).data;
+
+  const cells: AsciiCell[] = [];
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+
+      if (a < 128) continue;
+      if (r > 232 && g > 226 && b > 210) continue;
+
+      const brightness = 0.299 * r + 0.587 * g + 0.114 * b;
+      const darkness = Math.pow(1 - brightness / 255, 0.85);
+      const glyphIdx = Math.min(
+        GLYPHS.length - 1,
+        Math.max(1, Math.floor(darkness * GLYPHS.length))
+      );
+
+      const palette = popColor(r, g, b);
+      cells.push({
+        x: x * CELL_SIZE + CELL_SIZE / 2,
+        y: y * CELL_SIZE + CELL_SIZE / 2,
+        char: GLYPHS[glyphIdx],
+        color: palette.ink,
+        haloColor: palette.halo,
+        isDense: glyphIdx >= 6,
+      });
+    }
+  }
+
+  return { cells, width, height };
+}
+
+function CatalogAsciiBackdrop() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+
+    let cancelled = false;
+    let rafId = 0;
+    let tiles: AsciiTile[] = [];
+    let cssWidth = window.innerWidth;
+    let cssHeight = container.offsetHeight || 1200;
+
+    const syncSize = () => {
+      cssWidth = window.innerWidth;
+      cssHeight = container.offsetHeight || 1200;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.width = Math.floor(cssWidth * dpr);
+      canvas.height = Math.floor(cssHeight * dpr);
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${cssHeight}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    syncSize();
+
+    const resizeObserver = new ResizeObserver(syncSize);
+    resizeObserver.observe(container);
+    window.addEventListener('resize', syncSize);
+
+    const draw = (now: number) => {
+      if (cancelled) return;
+
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+      if (cssWidth >= GUTTER_MIN_VIEWPORT && tiles.length > 0) {
+        ctx.font = '800 6.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2.4;
+
+        for (const tile of tiles) {
+          const pos = tile.getPosition(cssWidth, cssHeight, tile.width, tile.height);
+          const swayAngle =
+            tile.baseTiltRad + Math.sin(now * tile.swaySpeed + tile.phase) * tile.swayAmpRad;
+          const swayY = Math.cos(now * tile.swaySpeed * 0.85 + tile.phase) * 4;
+
+          ctx.save();
+          ctx.translate(pos.x + tile.width / 2, pos.y + tile.height / 2 + swayY);
+          ctx.rotate(swayAngle);
+          ctx.translate(-tile.width / 2, -tile.height / 2);
+
+          for (let i = 0; i < tile.cells.length; i++) {
+            const c = tile.cells[i];
+            ctx.globalAlpha = 0.82;
+            ctx.strokeStyle = c.haloColor;
+            ctx.strokeText(c.char, c.x, c.y);
+
+            ctx.globalAlpha = 0.96;
+            ctx.fillStyle = c.color;
+            ctx.fillText(c.char, c.x, c.y);
+
+            if (c.isDense) {
+              ctx.globalAlpha = 0.62;
+              ctx.fillText(c.char, c.x + 0.5, c.y + 0.4);
+            }
+          }
+          ctx.restore();
+        }
+
+        ctx.globalAlpha = 1;
+      }
+
+      rafId = window.requestAnimationFrame(draw);
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+
+    Promise.all(
+      CATALOG_ASCII_CONFIGS.map(
+        (cfg, i) =>
+          new Promise<AsciiTile | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              const built = buildAsciiCellsFromImage(img, cfg.width);
+              if (built.cells.length === 0) return resolve(null);
+              resolve({
+                ...built,
+                baseTiltRad: (cfg.tiltDeg * Math.PI) / 180,
+                swayAmpRad: (1.6 * Math.PI) / 180,
+                swaySpeed: 0.0011 + (i % 3) * 0.00022,
+                phase: i * 1.45,
+                getPosition: cfg.getPosition,
+              });
+            };
+            img.onerror = () => resolve(null);
+            img.src = cfg.src;
+          })
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      tiles = results.filter((r): r is AsciiTile => r !== null);
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', syncSize);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 left-1/2 z-0 hidden w-screen -translate-x-1/2 overflow-visible select-none xl:block"
+    >
+      <canvas ref={canvasRef} className="block h-full w-full bg-transparent" />
+    </div>
+  );
 }
 
 function SkeletonGrid({ count = 3 }: { count?: number }) {
@@ -80,9 +373,11 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
   const firstOfferHref = offers[0] ? `/products/${offers[0]._id}` : '/';
 
   return (
-    <div className="mx-auto max-w-6xl space-y-20 px-4 py-12 sm:px-6">
+    <div className="relative mx-auto max-w-6xl space-y-20 px-4 py-12 sm:px-6">
+      <CatalogAsciiBackdrop />
+
       {/* Featured Products */}
-      <section aria-labelledby="featured-heading">
+      <section aria-labelledby="featured-heading" className="relative z-10">
         <div className="mb-8 border-b-2 border-[#394d22] pb-3">
           <p className="font-mono text-xs font-bold tracking-[0.22em] text-[#de5b2d] uppercase">
             Fresh Crate Selection
@@ -141,7 +436,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
       </section>
 
       {/* Special Offers */}
-      <section aria-labelledby="offers-heading">
+      <section aria-labelledby="offers-heading" className="relative z-10">
         <div className="mb-8 border-b-2 border-[#de5b2d] pb-3">
           <p className="font-mono text-xs font-bold tracking-[0.22em] text-[#4f772d] uppercase">
             Marked Down Today

@@ -2,8 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
+import { authClient } from '../../lib/authClient.ts';
 
 export type UserRole = 'admin' | 'manager' | 'customer';
 
@@ -20,6 +21,8 @@ interface GreenBasketNavbarProps {
   onLogout?: () => void;
 }
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+
 const ROLE_DASHBOARD_HREF: Record<UserRole, string> = {
   admin: '/dashboard/admin',
   manager: '/dashboard/manager',
@@ -31,6 +34,13 @@ const ROLE_LABEL: Record<UserRole, string> = {
   manager: 'Store Desk',
   customer: 'My Basket',
 };
+
+function normalizeRole(role?: string): UserRole {
+  const val = (role || '').toLowerCase();
+  if (val === 'admin') return 'admin';
+  if (val === 'manager' || val === 'store_manager' || val === 'vendor') return 'manager';
+  return 'customer';
+}
 
 interface HangingTomatoProps {
   children: React.ReactNode;
@@ -166,14 +176,68 @@ function HangingTomatoNode({
 }
 
 export default function GreenBasketNavbar({
-  user = null,
+  user: propUser,
   cartCount = 0,
   onLogout,
 }: GreenBasketNavbarProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { data: sessionData } = authClient.useSession();
+
+  const [fetchedUser, setFetchedUser] = useState<NavbarUser | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadUser() {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          if (active) setFetchedUser(null);
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (active && data?.user) {
+          setFetchedUser({
+            name: data.user.name || 'Member',
+            email: data.user.email || '',
+            role: normalizeRole(data.user.role),
+            avatarUrl: data.user.photoUrl || data.user.image || undefined,
+          });
+        }
+      } catch {
+        if (active) setFetchedUser(null);
+      }
+    }
+
+    loadUser();
+
+    const onAuthChanged = () => loadUser();
+    window.addEventListener('greenbasket-auth-changed', onAuthChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('greenbasket-auth-changed', onAuthChanged);
+    };
+  }, [pathname, sessionData?.user?.id]);
+
+  const activeUser: NavbarUser | null =
+    propUser !== undefined
+      ? propUser
+      : fetchedUser ??
+        (sessionData?.user
+          ? {
+              name: sessionData.user.name || 'Member',
+              email: sessionData.user.email || '',
+              role: normalizeRole((sessionData.user as { role?: string }).role),
+              avatarUrl: sessionData.user.image || undefined,
+            }
+          : null);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -190,15 +254,37 @@ export default function GreenBasketNavbar({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  const handleLogoutClick = async () => {
+    setProfileOpen(false);
+    setMenuOpen(false);
+    if (onLogout) {
+      onLogout();
+      return;
+    }
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      await authClient.signOut();
+    } catch {
+      // Fallback to dedicated sign-out route
+    } finally {
+      setFetchedUser(null);
+      window.dispatchEvent(new Event('greenbasket-auth-changed'));
+      router.replace('/sign-out');
+    }
+  };
+
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' : pathname?.startsWith(href);
 
-  const dashboardHref = user ? ROLE_DASHBOARD_HREF[user.role] : '/dashboard';
+  const dashboardHref = activeUser ? ROLE_DASHBOARD_HREF[activeUser.role] : '/dashboard';
 
   const navLinks = [
     { label: 'Home', href: '/' },
     { label: 'Shop', href: '/shop' },
-    ...(user ? [{ label: 'Dashboard', href: dashboardHref }] : []),
+    ...(activeUser ? [{ label: 'Dashboard', href: dashboardHref }] : []),
   ];
 
   const centerBrandCircle = (sizeClass = 'h-16 w-16 sm:h-20 sm:w-20') => (
@@ -227,9 +313,9 @@ export default function GreenBasketNavbar({
           className="absolute top-[98px] right-0 z-50 w-56 rounded-2xl border border-[#556B2F]/25 bg-[#FFFDF5] p-2 shadow-xl"
         >
           <div className="border-b border-[#556B2F]/12 px-3 py-2">
-            <p className="truncate text-sm font-bold text-[#2a3518]">{user?.name}</p>
+            <p className="truncate text-sm font-bold text-[#2a3518]">{activeUser?.name}</p>
             <p className="truncate font-mono text-[11px] text-[#556B2F]">
-              {user ? ROLE_LABEL[user.role] : ''}
+              {activeUser ? ROLE_LABEL[activeUser.role] : ''}
             </p>
           </div>
           <Link
@@ -249,10 +335,7 @@ export default function GreenBasketNavbar({
           <button
             type="button"
             role="menuitem"
-            onClick={() => {
-              setProfileOpen(false);
-              onLogout?.();
-            }}
+            onClick={handleLogoutClick}
             className="mt-1 block w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#9b2c2c] transition hover:bg-[#fef2f2]"
           >
             Logout
@@ -266,7 +349,6 @@ export default function GreenBasketNavbar({
     <header className="fixed inset-x-0 top-0 z-50 px-2.5 pt-2 sm:px-6 sm:pt-2.5">
       <div className="relative mx-auto max-w-[1380px]">
         <div className="relative">
-          {/* Natural Forked Branch with Bark-Brown Joints */}
           <svg
             viewBox="0 0 1380 112"
             aria-hidden="true"
@@ -310,7 +392,6 @@ export default function GreenBasketNavbar({
             <circle cx="985" cy="35" r="7" fill="#6b4e34" stroke="#3b2d20" strokeWidth="2.2" />
           </svg>
 
-          {/* Desktop Hanging Tomatoes + Center Logo */}
           <nav
             aria-label="Primary"
             className="pointer-events-none -mt-[88px] hidden grid-cols-[1fr_auto_1fr] items-start gap-4 px-4 pb-3 md:grid lg:px-8"
@@ -342,7 +423,7 @@ export default function GreenBasketNavbar({
                 </span>
               </HangingTomatoNode>
 
-              {user && (
+              {activeUser && (
                 <HangingTomatoNode
                   href={dashboardHref}
                   stemHeight={38}
@@ -387,32 +468,32 @@ export default function GreenBasketNavbar({
                 </motion.span>
               </HangingTomatoNode>
 
-              {!user ? (
+              {!activeUser ? (
                 <>
                   <HangingTomatoNode
-                    href="/login"
+                    href="/sign-in"
                     stemHeight={36}
                     dropY={18}
                     tilt={-5}
-                    active={isActive('/login')}
+                    active={isActive('/sign-in')}
                     variant="olive"
                   >
                     <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
-                      Login
+                      Sign In
                     </span>
                   </HangingTomatoNode>
 
                   <HangingTomatoNode
-                    href="/register"
+                    href="/sign-up"
                     stemHeight={20}
                     dropY={4}
                     tilt={5.5}
-                    active={isActive('/register')}
+                    active={isActive('/sign-up')}
                     variant="tomato"
                     sizeClass="h-[62px] min-w-[112px]"
                   >
                     <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
-                      Register
+                      Sign Up
                     </span>
                   </HangingTomatoNode>
                 </>
@@ -428,19 +509,19 @@ export default function GreenBasketNavbar({
                     sizeClass="h-[62px] min-w-[132px]"
                     ariaLabel="Open profile menu"
                   >
-                    {user.avatarUrl ? (
+                    {activeUser.avatarUrl ? (
                       <img
-                        src={user.avatarUrl}
-                        alt={user.name}
+                        src={activeUser.avatarUrl}
+                        alt={activeUser.name}
                         className="h-5 w-5 rounded-full border border-[#FFFDF5] object-cover"
                       />
                     ) : (
                       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#FFFDF5] text-[10px] font-black text-[#556B2F]">
-                        {user.name.slice(0, 1).toUpperCase()}
+                        {activeUser.name.slice(0, 1).toUpperCase()}
                       </span>
                     )}
                     <span className="max-w-[82px] truncate text-xs font-extrabold tracking-wide text-[#FFFDF5]">
-                      {user.name}
+                      {activeUser.name}
                     </span>
                   </HangingTomatoNode>
                   {renderProfileMenu()}
@@ -449,7 +530,6 @@ export default function GreenBasketNavbar({
             </div>
           </nav>
 
-          {/* Phone Hanging Tomatoes + Center Logo */}
           <nav
             aria-label="Mobile Primary"
             className="pointer-events-none -mt-[68px] flex items-start justify-between gap-1 px-1 pb-2 md:hidden"
@@ -522,7 +602,6 @@ export default function GreenBasketNavbar({
           </nav>
         </div>
 
-        {/* Mobile Drawer (for Dashboard / Login / Register / Logout) */}
         <AnimatePresence>
           {menuOpen && (
             <motion.div
@@ -544,32 +623,29 @@ export default function GreenBasketNavbar({
                     {item.label}
                   </Link>
                 ))}
-                {!user ? (
+                {!activeUser ? (
                   <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#556B2F]/15 pt-2">
                     <Link
-                      href="/login"
+                      href="/sign-in"
                       className="rounded-xl border border-[#556B2F]/25 py-2 text-center text-sm font-semibold text-[#556B2F]"
                     >
-                      Login
+                      Sign In
                     </Link>
                     <Link
-                      href="/register"
+                      href="/sign-up"
                       className="rounded-xl bg-[#556B2F] py-2 text-center text-sm font-semibold text-[#FFFDF5]"
                     >
-                      Register
+                      Sign Up
                     </Link>
                   </div>
                 ) : (
                   <div className="mt-2 border-t border-[#556B2F]/15 pt-2">
                     <p className="px-3.5 py-1 text-xs font-medium text-[#556B2F]">
-                      {user.name} · {ROLE_LABEL[user.role]}
+                      {activeUser.name} · {ROLE_LABEL[activeUser.role]}
                     </p>
                     <button
                       type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onLogout?.();
-                      }}
+                      onClick={handleLogoutClick}
                       className="mt-1 w-full rounded-xl px-3.5 py-2 text-left text-sm font-semibold text-[#9b2c2c] hover:bg-[#fef2f2]"
                     >
                       Logout

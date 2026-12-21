@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import localFont from 'next/font/local';
+import { Toaster } from 'react-hot-toast';
 import './globals.css';
 import GreenBasketNavbar from './components/GreenBasketNavbar';
 
@@ -22,8 +24,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={zawijasyFont.variable}>
       <body className="min-h-screen bg-[#FFFDF5] text-[#2a3518] antialiased">
-        <GreenBasketNavbar />
+        <Suspense fallback={<div className="h-24 w-full bg-[#FFFDF5]" />}>
+          <GreenBasketNavbar />
+        </Suspense>
         <main>{children}</main>
+        <Toaster position="bottom-right" />
       </body>
     </html>
   );
