@@ -32,7 +32,7 @@ const ROLE_DASHBOARD_HREF: Record<UserRole, string> = {
 const ROLE_LABEL: Record<UserRole, string> = {
   admin: 'Admin Hub',
   manager: 'Store Desk',
-  customer: 'My Basket',
+  customer: 'My Dashboard',
 };
 
 function normalizeRole(role?: string): UserRole {
@@ -177,7 +177,6 @@ function HangingTomatoNode({
 
 export default function GreenBasketNavbar({
   user: propUser,
-  cartCount = 0,
   onLogout,
 }: GreenBasketNavbarProps) {
   const pathname = usePathname();
@@ -284,6 +283,7 @@ export default function GreenBasketNavbar({
   const navLinks = [
     { label: 'Home', href: '/' },
     { label: 'Shop', href: '/shop' },
+    { label: 'Orders', href: '/orders' },
     ...(activeUser ? [{ label: 'Dashboard', href: dashboardHref }] : []),
   ];
 
@@ -324,6 +324,13 @@ export default function GreenBasketNavbar({
             className="mt-1 block rounded-xl px-3 py-2 text-sm font-medium text-[#2a3518] transition hover:bg-[#eef3e2]"
           >
             Dashboard
+          </Link>
+          <Link
+            href="/orders"
+            role="menuitem"
+            className="block rounded-xl px-3 py-2 text-sm font-medium text-[#2a3518] transition hover:bg-[#eef3e2]"
+          >
+            My Orders
           </Link>
           <Link
             href={`${dashboardHref}/profile`}
@@ -446,26 +453,18 @@ export default function GreenBasketNavbar({
 
             <div className="pointer-events-auto flex items-start justify-start gap-2.5 pl-4 lg:gap-4 lg:pl-6">
               <HangingTomatoNode
-                href="/dashboard/customer/cart"
+                href="/orders"
                 stemHeight={24}
                 dropY={8}
                 tilt={4}
-                active={isActive('/dashboard/customer/cart')}
+                active={isActive('/orders')}
                 variant="tomato"
-                sizeClass="h-[62px] min-w-[110px]"
-                ariaLabel={`Shopping cart with ${cartCount} items`}
+                sizeClass="h-[62px] min-w-[112px]"
+                ariaLabel="Orders and live tracker"
               >
                 <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
-                  Cart
+                  Orders
                 </span>
-                <motion.span
-                  key={cartCount}
-                  initial={{ scale: 0.7 }}
-                  animate={{ scale: 1 }}
-                  className="inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[#FFFDF5] px-1.5 py-0.5 font-mono text-[10px] font-black text-[#556B2F]"
-                >
-                  {cartCount}
-                </motion.span>
               </HangingTomatoNode>
 
               {!activeUser ? (
@@ -570,17 +569,17 @@ export default function GreenBasketNavbar({
 
             <div className="pointer-events-auto flex items-start gap-1">
               <HangingTomatoNode
-                href="/dashboard/customer/cart"
+                href="/orders"
                 stemHeight={20}
                 dropY={6}
                 tilt={3.5}
-                active={isActive('/dashboard/customer/cart')}
+                active={isActive('/orders')}
                 variant="tomato"
                 sizeClass="h-[48px] min-w-[68px]"
-                ariaLabel={`Shopping cart with ${cartCount} items`}
+                ariaLabel="Orders and live tracker"
               >
                 <span className="text-[10px] font-extrabold text-[#FFFDF5] uppercase">
-                  {cartCount}
+                  Orders
                 </span>
               </HangingTomatoNode>
 

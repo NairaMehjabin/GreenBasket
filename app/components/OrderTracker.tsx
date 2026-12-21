@@ -17,6 +17,11 @@ interface OrderTrackerProps {
 
 const DEFAULT_ORIGIN: LatLngTuple = [24.3636, 88.6084];
 
+const TILE_URLS = [
+  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+];
+
 function MapController({ route }: { route: LatLngTuple[] }) {
   const map = useMap();
 
@@ -46,6 +51,7 @@ export default function OrderTracker({
   const [progress, setProgress] = useState(initialProgress);
   const [mounted, setMounted] = useState(false);
   const [error, setError] = useState(false);
+  const [tileIndex, setTileIndex] = useState(0);
 
   useEffect(() => {
     setMounted(true);
@@ -144,6 +150,7 @@ export default function OrderTracker({
   if (!mounted || !icons) return null;
 
   const currentRouteIndex = Math.floor(((route.length - 1) * progress) / 100);
+  const activeTileUrl = TILE_URLS[tileIndex] || TILE_URLS[0];
 
   return (
     <div className="w-full space-y-3 font-sans">
@@ -155,7 +162,15 @@ export default function OrderTracker({
           attributionControl={false}
           style={{ height: '100%', width: '100%', background: '#eef3e2' }}
         >
-          <TileLayer url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png" />
+          <TileLayer
+            key={activeTileUrl}
+            url={activeTileUrl}
+            eventHandlers={{
+              tileerror: () => {
+                setTileIndex((prev) => (prev + 1 < TILE_URLS.length ? prev + 1 : prev));
+              },
+            }}
+          />
 
           {route.length > 0 && (
             <>
