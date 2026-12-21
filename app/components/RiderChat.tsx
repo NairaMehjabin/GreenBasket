@@ -18,6 +18,11 @@ interface RiderChatProps {
   };
 }
 
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
+
 function RiderChat({ orderContext }: RiderChatProps) {
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -46,23 +51,43 @@ function RiderChat({ orderContext }: RiderChatProps) {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch(`${API_BASE_URL}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           history: updatedHistory.map(({ sender, text }) => ({ sender, text })),
+          messages: updatedHistory.map(({ sender, text }) => ({
+            role: sender === 'user' ? 'user' : 'assistant',
+            content: text,
+          })),
           orderContext,
         }),
       });
 
-      const data = await res.json();
-      const riderMsg: Message = {
-        id: (Date.now() + 1).toString(),
-        sender: 'rider',
-        text: data.text || 'Boss, signal ektu dip korsilo! Ami ache, almost eshe gechi 🛵',
-      };
+      const data = await res.json().catch(() => ({}));
 
-      setMessages((prev) => [...prev, riderMsg]);
+      if (!res.ok) {
+        const errText =
+          typeof data?.message === 'string' && data.message.trim()
+            ? data.message
+            : 'Boss, signal ektu dip korsilo! Ami ache, almost eshe gechi 🛵';
+        setMessages((prev) => [
+          ...prev,
+          { id: (Date.now() + 1).toString(), sender: 'rider', text: errText },
+        ]);
+        return;
+      }
+
+      const replyText =
+        data.reply ||
+        data.text ||
+        'Boss, signal ektu dip korsilo! Ami ache, almost eshe gechi 🛵';
+
+      setMessages((prev) => [
+        ...prev,
+        { id: (Date.now() + 1).toString(), sender: 'rider', text: replyText },
+      ]);
     } catch {
       setMessages((prev) => [
         ...prev,
