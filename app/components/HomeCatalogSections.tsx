@@ -436,7 +436,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
       </section>
 
       {/* Special Offers */}
-      <section aria-labelledby="offers-heading" className="relative z-10">
+      <section aria-labelledby="offers-heading" className="relative z-10 pb-30">
         <div className="mb-8 border-b-2 border-[#de5b2d] pb-3">
           <p className="font-mono text-xs font-bold tracking-[0.22em] text-[#4f772d] uppercase">
             Marked Down Today

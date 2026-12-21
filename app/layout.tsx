@@ -4,6 +4,7 @@ import localFont from 'next/font/local';
 import { Toaster } from 'react-hot-toast';
 import './globals.css';
 import GreenBasketNavbar from './components/GreenBasketNavbar';
+import GreenBasketFooter from './components/GreenBasketFooter';
 
 const zawijasyFont = localFont({
   src: './fonts/zawijasy.otf',
@@ -23,11 +24,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={zawijasyFont.variable}>
-      <body className="min-h-screen bg-[#FFFDF5] text-[#2a3518] antialiased">
+      <body className="flex min-h-screen flex-col bg-[#FFFDF5] text-[#2a3518] antialiased">
         <Suspense fallback={<div className="h-24 w-full bg-[#FFFDF5]" />}>
           <GreenBasketNavbar />
         </Suspense>
-        <main>{children}</main>
+        <main className="flex-1">{children}</main>
+        <Suspense fallback={<div className="h-48 w-full bg-[#eef3e2]" />}>
+          <GreenBasketFooter />
+        </Suspense>
         <Toaster position="bottom-right" />
       </body>
     </html>
