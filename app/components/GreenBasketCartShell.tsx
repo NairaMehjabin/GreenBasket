@@ -1,0 +1,131 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ShoppingBag } from 'lucide-react';
+import { motion } from 'framer-motion';
+import Cart, { type CartItem } from './Cart';
+
+const CART_STORAGE_KEY = 'greenbasket_cart_items';
+const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
+const CART_OPEN_EVENT = 'greenbasket-cart-open';
+
+function readStoredCart(): CartItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function GreenBasketCartShell() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [items, setItems] = useState<CartItem[]>([]);
+  const [mounted, setMounted] = useState(false);
+
+  const syncCart = useCallback(() => {
+    setItems(readStoredCart());
+  }, []);
+
+  useEffect(() => {
+    setMounted(true);
+    syncCart();
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CART_STORAGE_KEY) syncCart();
+    };
+    const onCartUpdated = () => syncCart();
+    const onCartOpen = () => setIsOpen(true);
+
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(CART_UPDATED_EVENT, onCartUpdated);
+    window.addEventListener(CART_OPEN_EVENT, onCartOpen);
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(CART_UPDATED_EVENT, onCartUpdated);
+      window.removeEventListener(CART_OPEN_EVENT, onCartOpen);
+    };
+  }, [syncCart]);
+
+  const persistCart = useCallback((next: CartItem[]) => {
+    setItems(next);
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handleUpdateQuantity = useCallback(
+    (id: string, delta: number) => {
+      const next = items
+        .map((item) =>
+          item._id === id ? { ...item, qty: Math.max(0, item.qty + delta) } : item
+        )
+        .filter((item) => item.qty > 0);
+      persistCart(next);
+    },
+    [items, persistCart]
+  );
+
+  const handleRemove = useCallback(
+    (id: string) => {
+      persistCart(items.filter((item) => item._id !== id));
+    },
+    [items, persistCart]
+  );
+
+  const handleClearCart = useCallback(() => {
+    persistCart([]);
+  }, [persistCart]);
+
+  const total = useMemo(
+    () => items.reduce((sum, item) => sum + item.price * item.qty, 0),
+    [items]
+  );
+
+  const totalCount = useMemo(
+    () => items.reduce((sum, item) => sum + item.qty, 0),
+    [items]
+  );
+
+  if (!mounted) return null;
+
+  return (
+    <>
+      {/* Responsive Bottom-Right Floating Cart Trigger */}
+      <motion.button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        whileHover={{ scale: 1.05, y: -2 }}
+        whileTap={{ scale: 0.95 }}
+        aria-label={`Open shopping cart with ${totalCount} items`}
+        className="fixed right-4 bottom-4 z-[9990] flex cursor-pointer items-center gap-2.5 rounded-full border-[3px] border-[#394d22] bg-[#556B2F] px-3.5 py-2.5 text-[#FFFDF5] shadow-[4px_4px_0px_0px_#394d22] transition-colors hover:bg-[#de5b2d] sm:right-6 sm:bottom-6 sm:px-4 sm:py-3"
+      >
+        <ShoppingBag className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
+        <span className="hidden font-mono text-xs font-black tracking-wider uppercase sm:inline">
+          Cart
+        </span>
+        <span className="inline-flex min-w-[1.35rem] items-center justify-center rounded-full bg-[#FFFDF5] px-1.5 py-0.5 font-mono text-[11px] font-black text-[#394d22]">
+          {totalCount}
+        </span>
+      </motion.button>
+
+      <Cart
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        onOpen={() => setIsOpen(true)}
+        items={items}
+        onUpdateQuantity={handleUpdateQuantity}
+        onRemove={handleRemove}
+        onClearCart={handleClearCart}
+        total={total}
+      />
+    </>
+  );
+}

@@ -1,13 +1,20 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
 import GroceryCard from './GroceryCard';
 import type { Product } from '@/types/product';
+import type { CartItem } from './Cart';
 
 interface HomeCatalogSectionsProps {
   onAddToCart?: (product: Product) => void;
+  openCartOnAdd?: boolean;
 }
+
+const CART_STORAGE_KEY = 'greenbasket_cart_items';
+const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
+const CART_OPEN_EVENT = 'greenbasket-cart-open';
 
 const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
 const CELL_SIZE = 6;
@@ -46,7 +53,6 @@ interface AsciiTile {
 
 const CATALOG_ASCII_CONFIGS: CatalogTileConfig[] = [
   {
-    // Strawberry milk: left gutter beside Featured header / row 1
     src: '/assets/strawberry-milk.png',
     width: 175,
     tiltDeg: -8.5,
@@ -55,8 +61,7 @@ const CATALOG_ASCII_CONFIGS: CatalogTileConfig[] = [
       y: 76,
     }),
   },
-    {
-    // Cherry: a bit higher than the lower Special Offers spot
+  {
     src: '/assets/cherry.png',
     width: 165,
     tiltDeg: 6.5,
@@ -66,7 +71,6 @@ const CATALOG_ASCII_CONFIGS: CatalogTileConfig[] = [
     }),
   },
   {
-    // Spinach: left gutter near mid-catalog / Special Offers transition
     src: '/assets/spinach.png',
     width: 210,
     tiltDeg: -4.5,
@@ -76,7 +80,6 @@ const CATALOG_ASCII_CONFIGS: CatalogTileConfig[] = [
     }),
   },
   {
-    // Pear: right gutter beside Special Offers
     src: '/assets/pear.png',
     width: 215,
     tiltDeg: 7.5,
@@ -315,7 +318,40 @@ function SkeletonGrid({ count = 3 }: { count?: number }) {
   );
 }
 
-export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSectionsProps) {
+function getEffectivePrice(product: Product): number {
+  const p = product as Product & {
+    discountPrice?: number;
+    discountedPrice?: number;
+    salePrice?: number;
+  };
+  const candidate = p.discountPrice ?? p.discountedPrice ?? p.salePrice;
+  if (typeof candidate === 'number' && candidate > 0 && candidate < product.price) {
+    return candidate;
+  }
+  return product.price;
+}
+
+function getProductImage(product: Product): string {
+  const p = product as Product & { images?: string[]; imageUrl?: string };
+  return product.image || p.imageUrl || p.images?.[0] || '/assets/logo.png';
+}
+
+function readCartFromStorage(): CartItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function HomeCatalogSections({
+  onAddToCart,
+  openCartOnAdd = false,
+}: HomeCatalogSectionsProps) {
   const [featured, setFeatured] = useState<Product[]>([]);
   const [offers, setOffers] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -369,8 +405,54 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
     };
   }, []);
 
-  const firstFeaturedHref = featured[0] ? `/products/${featured[0]._id}` : '/';
-  const firstOfferHref = offers[0] ? `/products/${offers[0]._id}` : '/';
+  const handleAddToCart = useCallback(
+    (product: Product) => {
+      const current = readCartFromStorage();
+      const existingIndex = current.findIndex(
+        (item) => item._id === product._id || item.productId === product._id
+      );
+
+      const unitPrice = getEffectivePrice(product);
+      const image = getProductImage(product);
+
+      const next: CartItem[] =
+        existingIndex >= 0
+          ? current.map((item, idx) =>
+              idx === existingIndex ? { ...item, qty: item.qty + 1 } : item
+            )
+          : [
+              ...current,
+              {
+                _id: product._id,
+                productId: product._id,
+                name: product.name,
+                storeName: product.storeName,
+                unit: product.unit,
+                price: unitPrice,
+                image,
+                qty: 1,
+              },
+            ];
+
+      try {
+        window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
+        window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+        if (openCartOnAdd) {
+          window.dispatchEvent(new Event(CART_OPEN_EVENT));
+        }
+      } catch {
+        toast.error('Could not save item to cart storage.');
+        return;
+      }
+
+      onAddToCart?.(product);
+      toast.success(`Added ${product.name} to GreenBasket`);
+    },
+    [onAddToCart, openCartOnAdd]
+  );
+
+  const firstFeaturedHref = featured[0] ? `/products/${featured[0]._id}` : '/shop';
+  const firstOfferHref = offers[0] ? `/products/${offers[0]._id}` : '/shop';
 
   return (
     <div className="relative mx-auto max-w-6xl space-y-20 px-4 py-12 sm:px-6">
@@ -408,7 +490,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
                   key={product._id}
                   product={product}
                   index={idx}
-                  onAddToCart={onAddToCart}
+                  onAddToCart={handleAddToCart}
                 />
               ))}
             </div>
@@ -463,7 +545,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
                   key={product._id}
                   product={product}
                   index={idx}
-                  onAddToCart={onAddToCart}
+                  onAddToCart={handleAddToCart}
                 />
               ))}
             </div>

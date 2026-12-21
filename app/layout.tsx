@@ -5,6 +5,7 @@ import { Toaster } from 'react-hot-toast';
 import './globals.css';
 import GreenBasketNavbar from './components/GreenBasketNavbar';
 import GreenBasketFooter from './components/GreenBasketFooter';
+import GreenBasketCartShell from './components/GreenBasketCartShell';
 
 const zawijasyFont = localFont({
   src: './fonts/zawijasy.otf',
@@ -32,7 +33,8 @@ export default function RootLayout({
         <Suspense fallback={<div className="h-48 w-full bg-[#eef3e2]" />}>
           <GreenBasketFooter />
         </Suspense>
-        <Toaster position="bottom-right" />
+        <GreenBasketCartShell />
+        <Toaster position="bottom-left" />
       </body>
     </html>
   );
