@@ -76,6 +76,9 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
     };
   }, []);
 
+  const firstFeaturedHref = featured[0] ? `/products/${featured[0]._id}` : '/';
+  const firstOfferHref = offers[0] ? `/products/${offers[0]._id}` : '/';
+
   return (
     <div className="mx-auto max-w-6xl space-y-20 px-4 py-12 sm:px-6">
       {/* Featured Products */}
@@ -118,7 +121,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
             <div className="mt-10 flex flex-col items-center">
               <span aria-hidden="true" className="h-4 w-[2px] bg-[#394d22]" />
               <Link
-                href="/shop"
+                href={firstFeaturedHref}
                 style={{
                   clipPath: 'polygon(10% 0%, 90% 0%, 100% 50%, 90% 100%, 10% 100%, 0% 50%)',
                 }}
@@ -173,7 +176,7 @@ export default function HomeCatalogSections({ onAddToCart }: HomeCatalogSections
             <div className="mt-10 flex flex-col items-center">
               <span aria-hidden="true" className="h-4 w-[2px] bg-[#394d22]" />
               <Link
-                href="/shop?discount=true"
+                href={firstOfferHref}
                 style={{
                   clipPath: 'polygon(10% 0%, 90% 0%, 100% 50%, 90% 100%, 10% 100%, 0% 50%)',
                 }}
