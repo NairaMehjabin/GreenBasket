@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, memo, useMemo } from 'react';
+import { useEffect, useState, useCallback, useRef, memo, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -19,7 +19,10 @@ import toast from 'react-hot-toast';
 import RiderChat from '../components/RiderChat';
 import { authClient } from '../../lib/authClient';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
 
 const OrderTracker = dynamic(() => import('../components/OrderTracker'), {
   ssr: false,
@@ -81,8 +84,8 @@ function normalizeStatus(order: Order, now: number): {
   isCancelled: boolean;
   progress: number;
 } {
-  const raw = (order.orderStatus || order.status || 'pending').toLowerCase();
-  if (raw === 'cancelled') {
+  const raw = (order.orderStatus || order.status || 'pending').toLowerCase().trim();
+  if (raw === 'cancelled' || raw === 'canceled') {
     return { label: 'Cancelled', isDelivered: false, isCancelled: true, progress: 0 };
   }
   if (raw === 'delivered' || raw === 'completed') {
@@ -121,6 +124,7 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
   onToggleMap,
   onDelete,
   onCancelOrder,
+  onDeliveryComplete,
   cancellingId,
 }: {
   order: Order;
@@ -129,6 +133,7 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
   onToggleMap: () => void;
   onDelete: (orderId: string, canHide: boolean) => void;
   onCancelOrder: (order: Order) => void;
+  onDeliveryComplete: (order: Order) => void;
   cancellingId: string | null;
 }) {
   const statusInfo = normalizeStatus(order, now);
@@ -253,7 +258,6 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
             ))}
           </div>
 
-          {/* Render outside height-animated wrappers so Leaflet never collides during exit */}
           {isActiveMap && !statusInfo.isCancelled && (
             <div
               key={`tracker-panel-${orderKey}`}
@@ -265,6 +269,7 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
                 origin={order.origin}
                 destination={destination}
                 initialProgress={statusInfo.progress}
+                onProgressComplete={() => onDeliveryComplete(order)}
               />
               <RiderChat orderContext={chatContext} />
             </div>
@@ -306,6 +311,7 @@ export default function OrderHistoryPage() {
   const [activeMaps, setActiveMaps] = useState<Record<string, boolean>>({});
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [now, setNow] = useState<number>(0);
+  const completedOrdersRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -436,6 +442,42 @@ export default function OrderHistoryPage() {
     };
   }, [fetchOrders]);
 
+  const handleDeliveryComplete = useCallback(async (order: Order) => {
+    const key = order._id || order.orderId;
+    if (!key || completedOrdersRef.current.has(key)) return;
+
+    const currentStatus = (order.orderStatus || order.status || '').toLowerCase().trim();
+    if (currentStatus === 'delivered' || currentStatus === 'cancelled') {
+      completedOrdersRef.current.add(key);
+      return;
+    }
+
+    completedOrdersRef.current.add(key);
+
+    setHistory((prev) =>
+      prev.map((item) =>
+        (item._id || item.orderId) === key
+          ? { ...item, orderStatus: 'delivered', status: 'delivered', riderProgress: 100 }
+          : item
+      )
+    );
+
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/orders/${encodeURIComponent(key)}/complete`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+        }
+      );
+      if (res.ok) {
+        window.dispatchEvent(new Event('greenbasket_order_updated'));
+      }
+    } catch {
+      // Keep optimistic UI state; dashboard also normalizes progress >= 100
+    }
+  }, []);
+
   const handleCancelOrder = useCallback(
     async (order: Order) => {
       const currentStatus = normalizeStatus(order, now || Date.now());
@@ -460,6 +502,7 @@ export default function OrderHistoryPage() {
           return;
         }
         toast.success(`Order ${order.orderId} cancelled.`);
+        window.dispatchEvent(new Event('greenbasket_order_updated'));
         await fetchOrders();
       } catch {
         toast.error('Network error while cancelling order.');
@@ -609,6 +652,7 @@ export default function OrderHistoryPage() {
                     }
                     onDelete={deleteOrderLocally}
                     onCancelOrder={handleCancelOrder}
+                    onDeliveryComplete={handleDeliveryComplete}
                     cancellingId={cancellingId}
                   />
                 ))}

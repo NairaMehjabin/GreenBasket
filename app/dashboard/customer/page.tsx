@@ -77,6 +77,7 @@ interface CustomerOrder {
   riderProgress?: number;
   address: string;
   createdAt?: string;
+  timestamp?: number;
 }
 
 interface SessionProfile {
@@ -89,14 +90,35 @@ interface SessionProfile {
 
 const CHART_COLORS = ['#de5b2d', '#556B2F', '#394d22', '#9b2c2c'];
 
-function normalizeOrderStatus(status?: string) {
-  const raw = (status || 'pending').toLowerCase();
+function normalizeOrderStatus(
+  order: Pick<CustomerOrder, 'orderStatus' | 'riderProgress' | 'createdAt' | 'timestamp'>,
+  now: number
+) {
+  const raw = (order.orderStatus || 'pending').toLowerCase().trim();
   if (raw === 'delivered' || raw === 'completed') {
     return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
   }
-  if (raw === 'cancelled') {
+  if (raw === 'cancelled' || raw === 'canceled') {
     return { key: 'cancelled' as const, label: 'Cancelled', isTerminal: true };
   }
+
+  const createdMs =
+    typeof order.timestamp === 'number' && order.timestamp > 0
+      ? order.timestamp
+      : order.createdAt
+        ? new Date(order.createdAt).getTime()
+        : 0;
+
+  const elapsedProgress =
+    now > 0 && createdMs > 0
+      ? Math.min(100, Math.max(0, ((now - createdMs) / 120000) * 100))
+      : 0;
+  const effectiveProgress = Math.max(Number(order.riderProgress) || 0, elapsedProgress);
+
+  if (effectiveProgress >= 100) {
+    return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
+  }
+
   if (raw === 'pending') {
     return { key: 'pending' as const, label: 'Pending', isTerminal: false };
   }
@@ -113,15 +135,14 @@ function normalizeOrderStatus(status?: string) {
   };
 }
 
-function statusPill(status?: string) {
-  const info = normalizeOrderStatus(status);
-  if (info.key === 'delivered') {
+function statusPill(statusKey: 'pending' | 'active' | 'delivered' | 'cancelled') {
+  if (statusKey === 'delivered') {
     return 'border-[#556B2F]/30 bg-[#eef3e2] text-[#394d22]';
   }
-  if (info.key === 'cancelled') {
+  if (statusKey === 'cancelled') {
     return 'border-[#9b2c2c]/25 bg-[#fef2f2] text-[#9b2c2c]';
   }
-  if (info.key === 'pending') {
+  if (statusKey === 'pending') {
     return 'border-[#b45309]/25 bg-[#fef9ec] text-[#92400e]';
   }
   return 'border-[#de5b2d]/30 bg-[#fff4ef] text-[#b8431c]';
@@ -151,6 +172,7 @@ export default function CustomerDashboardPage() {
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [now, setNow] = useState<number>(0);
 
   const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
   const [orderToDelete, setOrderToDelete] = useState<CustomerOrder | null>(null);
@@ -158,6 +180,12 @@ export default function CustomerDashboardPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [clearingFinished, setClearingFinished] = useState(false);
+
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -238,6 +266,14 @@ export default function CustomerDashboardPage() {
 
   useEffect(() => {
     void fetchOrders();
+
+    const onSync = () => void fetchOrders();
+    window.addEventListener('greenbasket_order_placed', onSync);
+    window.addEventListener('greenbasket_order_updated', onSync);
+    return () => {
+      window.removeEventListener('greenbasket_order_placed', onSync);
+      window.removeEventListener('greenbasket_order_updated', onSync);
+    };
   }, [fetchOrders]);
 
   const stats = useMemo(() => {
@@ -248,7 +284,7 @@ export default function CustomerDashboardPage() {
     let spent = 0;
 
     for (const o of orders) {
-      const info = normalizeOrderStatus(o.orderStatus);
+      const info = normalizeOrderStatus(o, now);
       if (info.key === 'pending') pending += 1;
       else if (info.key === 'active') active += 1;
       else if (info.key === 'delivered') delivered += 1;
@@ -268,7 +304,7 @@ export default function CustomerDashboardPage() {
       spent,
       finished: delivered + cancelled,
     };
-  }, [orders]);
+  }, [orders, now]);
 
   const chartData = useMemo(
     () => [
@@ -283,7 +319,7 @@ export default function CustomerDashboardPage() {
   const visibleOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders.filter((o) => {
-      const info = normalizeOrderStatus(o.orderStatus);
+      const info = normalizeOrderStatus(o, now);
       if (statusFilter !== 'all' && info.key !== statusFilter) return false;
       if (!q) return true;
 
@@ -292,10 +328,10 @@ export default function CustomerDashboardPage() {
       const itemMatch = o.items?.some((i) => String(i.name || '').toLowerCase().includes(q));
       return Boolean(idMatch || storeMatch || itemMatch);
     });
-  }, [orders, statusFilter, searchQuery]);
+  }, [orders, statusFilter, searchQuery, now]);
 
   const handleCancelOrder = async (order: CustomerOrder) => {
-    const info = normalizeOrderStatus(order.orderStatus);
+    const info = normalizeOrderStatus(order, now);
     if (info.isTerminal || (order.orderStatus || '').toLowerCase() === 'out_for_delivery') {
       toast.error('This order can no longer be cancelled.');
       return;
@@ -330,7 +366,7 @@ export default function CustomerDashboardPage() {
 
   const handleConfirmDeleteOrder = async () => {
     if (!orderToDelete) return;
-    const info = normalizeOrderStatus(orderToDelete.orderStatus);
+    const info = normalizeOrderStatus(orderToDelete, now);
     if (!info.isTerminal) {
       toast.error('Only cancelled or delivered orders can be deleted.');
       setOrderToDelete(null);
@@ -374,8 +410,8 @@ export default function CustomerDashboardPage() {
         throw new Error(data?.message || 'Could not clear finished orders.');
       }
 
-      setOrders((prev) => prev.filter((o) => !normalizeOrderStatus(o.orderStatus).isTerminal));
-      if (selectedOrder && normalizeOrderStatus(selectedOrder.orderStatus).isTerminal) {
+      setOrders((prev) => prev.filter((o) => !normalizeOrderStatus(o, now).isTerminal));
+      if (selectedOrder && normalizeOrderStatus(selectedOrder, now).isTerminal) {
         setSelectedOrder(null);
       }
       setConfirmClearAllOpen(false);
@@ -427,7 +463,6 @@ export default function CustomerDashboardPage() {
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#FFFDF5] pt-36 pb-16 text-[#2b2a16] sm:pt-40">
-      {/* Subtle botanical graph paper & soft accents */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
         <div
           style={{
@@ -442,7 +477,6 @@ export default function CustomerDashboardPage() {
       </div>
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Mobile drawer bar */}
         <div className="mb-4 flex items-center justify-between rounded-2xl border border-[#394d22]/15 bg-[#eef3e2]/85 px-4 py-3 backdrop-blur-md lg:hidden">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#de5b2d]" />
@@ -461,7 +495,6 @@ export default function CustomerDashboardPage() {
         </div>
 
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          {/* Sidebar */}
           <aside
             className={`${
               sidebarOpen ? 'block' : 'hidden'
@@ -583,9 +616,7 @@ export default function CustomerDashboardPage() {
             </div>
           </aside>
 
-          {/* Main column */}
           <section className="space-y-6 lg:col-span-9">
-            {/* Header banner */}
             <div className="flex flex-col justify-between gap-4 rounded-3xl border border-[#394d22]/15 bg-gradient-to-r from-[#FFFDF5] via-[#eef3e2]/75 to-[#fff4ef]/70 p-6 shadow-[0_6px_24px_rgba(57,77,34,0.05)] backdrop-blur-md sm:flex-row sm:items-center">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -627,7 +658,6 @@ export default function CustomerDashboardPage() {
 
             {tab === 'overview' ? (
               <div className="space-y-6">
-                {/* 4 live stat cards */}
                 <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
                     <div className="flex items-center justify-between text-[#556B2F]">
@@ -682,7 +712,6 @@ export default function CustomerDashboardPage() {
                   </div>
                 </div>
 
-                {/* Chart + Recent orders */}
                 <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
                   <div className="rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5 xl:col-span-5">
                     <div className="mb-3 flex items-center justify-between">
@@ -765,7 +794,7 @@ export default function CustomerDashboardPage() {
                     ) : (
                       <div className="max-h-60 divide-y divide-[#394d22]/10 overflow-y-auto pr-1">
                         {orders.slice(0, 6).map((order) => {
-                          const info = normalizeOrderStatus(order.orderStatus);
+                          const info = normalizeOrderStatus(order, now);
                           return (
                             <div
                               key={order._id || order.orderId}
@@ -786,7 +815,7 @@ export default function CustomerDashboardPage() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${statusPill(
-                                    order.orderStatus
+                                    info.key
                                   )}`}
                                 >
                                   {info.label}
@@ -808,7 +837,6 @@ export default function CustomerDashboardPage() {
                 </div>
               </div>
             ) : (
-              /* MY ORDERS TAB */
               <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="relative w-full md:max-w-sm">
@@ -884,7 +912,7 @@ export default function CustomerDashboardPage() {
                 ) : (
                   <div className="space-y-3">
                     {visibleOrders.map((order) => {
-                      const info = normalizeOrderStatus(order.orderStatus);
+                      const info = normalizeOrderStatus(order, now);
                       const canCancel =
                         !info.isTerminal &&
                         (order.orderStatus || '').toLowerCase() !== 'out_for_delivery';
@@ -904,7 +932,7 @@ export default function CustomerDashboardPage() {
                               </span>
                               <span
                                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${statusPill(
-                                  order.orderStatus
+                                  info.key
                                 )}`}
                               >
                                 {info.label}
@@ -1053,7 +1081,7 @@ export default function CustomerDashboardPage() {
                 >
                   Track Live
                 </Link>
-                {normalizeOrderStatus(selectedOrder.orderStatus).isTerminal && (
+                {normalizeOrderStatus(selectedOrder, now).isTerminal && (
                   <button
                     type="button"
                     onClick={() => setOrderToDelete(selectedOrder)}
@@ -1107,8 +1135,9 @@ export default function CustomerDashboardPage() {
                     Delete {orderToDelete.orderId}?
                   </h3>
                   <p className="mt-1 text-xs text-[#2b2a16]/75">
-                    This permanently removes this {normalizeOrderStatus(orderToDelete.orderStatus).label.toLowerCase()}{' '}
-                    order from your GreenBasket history.
+                    This permanently removes this{' '}
+                    {normalizeOrderStatus(orderToDelete, now).label.toLowerCase()} order from your
+                    GreenBasket history.
                   </p>
                 </div>
               </div>

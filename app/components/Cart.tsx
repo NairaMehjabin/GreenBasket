@@ -22,6 +22,9 @@ import { authClient } from '@/lib/authClient';
 import type { NavbarUser } from './GreenBasketNavbar';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const CART_STORAGE_KEY = 'greenbasket_cart_items';
+const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
+const ORDER_PLACED_EVENT = 'greenbasket_order_placed';
 
 export interface OrderTrackerProps {
   address: string;
@@ -305,7 +308,8 @@ export default function Cart({
 
   const activeEmail = userEmail || fetchedUser?.email || sessionData?.user?.email;
   const activeUserId = userId || sessionData?.user?.id;
-  const activeUserName = userName || fetchedUser?.name || sessionData?.user?.name || 'GreenBasket Customer';
+  const activeUserName =
+    userName || fetchedUser?.name || sessionData?.user?.name || 'GreenBasket Customer';
 
   const handleManualQtyChange = (id: string, val: string, currentQty: number) => {
     setTempQty((prev) => ({ ...prev, [id]: val }));
@@ -381,10 +385,17 @@ export default function Cart({
 
       if (response.ok && data.success) {
         onClearCart();
+        try {
+          window.localStorage.removeItem(CART_STORAGE_KEY);
+        } catch {
+          // Ignore storage quota errors
+        }
+        setTempQty({});
         setAddress('');
         setCoords(null);
         onClose();
-        window.dispatchEvent(new Event('greenbasket_order_placed'));
+        window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+        window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
         alert('Order received! GreenBasket is preparing your fresh crate.');
       } else {
         alert(data.message || 'Failed to place order.');

@@ -8,13 +8,15 @@ import type { Product } from '@/types/product';
 import type { CartItem } from './Cart';
 
 interface HomeCatalogSectionsProps {
-  onAddToCart?: (product: Product) => void;
+  onAddToCart?: (product: Product, qty?: number) => void;
   openCartOnAdd?: boolean;
 }
 
 const CART_STORAGE_KEY = 'greenbasket_cart_items';
 const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
 const CART_OPEN_EVENT = 'greenbasket-cart-open';
+const ORDER_PLACED_EVENT = 'greenbasket_order_placed';
+const ORDER_UPDATED_EVENT = 'greenbasket_order_updated';
 
 const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
 const CELL_SIZE = 6;
@@ -354,10 +356,22 @@ export default function HomeCatalogSections({
 }: HomeCatalogSectionsProps) {
   const [featured, setFeatured] = useState<Product[]>([]);
   const [offers, setOffers] = useState<Product[]>([]);
+  const [cartQtyMap, setCartQtyMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const syncCartQtyMap = useCallback(() => {
+    const items = readCartFromStorage();
+    const map: Record<string, number> = {};
+    for (const item of items) {
+      const id = item._id || item.productId;
+      if (!id) continue;
+      map[id] = (map[id] || 0) + Math.max(0, Number(item.qty) || 0);
+    }
+    setCartQtyMap(map);
+  }, []);
+
+  const loadCatalog = useCallback(async (showSpinner = false) => {
     const baseUrl = process.env.NEXT_PUBLIC_API_URL;
     if (!baseUrl) {
       setError('NEXT_PUBLIC_API_URL is not configured.');
@@ -365,60 +379,102 @@ export default function HomeCatalogSections({
       return;
     }
 
-    let cancelled = false;
+    try {
+      if (showSpinner) setLoading(true);
+      setError(null);
 
-    async function loadCatalog() {
-      try {
-        setLoading(true);
-        setError(null);
+      const [featuredRes, offersRes] = await Promise.all([
+        fetch(`${baseUrl}/api/products?featured=true&limit=6`, { cache: 'no-store' }),
+        fetch(`${baseUrl}/api/products?discounted=true&limit=6`, { cache: 'no-store' }),
+      ]);
 
-        const [featuredRes, offersRes] = await Promise.all([
-          fetch(`${baseUrl}/api/products?featured=true&limit=6`),
-          fetch(`${baseUrl}/api/products?discounted=true&limit=6`),
-        ]);
-
-        if (!featuredRes.ok || !offersRes.ok) {
-          throw new Error('Could not load products from GreenBasket API.');
-        }
-
-        const [featuredData, offersData] = await Promise.all([
-          featuredRes.json(),
-          offersRes.json(),
-        ]);
-
-        if (!cancelled) {
-          setFeatured(featuredData.products ?? []);
-          setOffers(offersData.products ?? []);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to fetch groceries.');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
+      if (!featuredRes.ok || !offersRes.ok) {
+        throw new Error('Could not load products from GreenBasket API.');
       }
-    }
 
-    loadCatalog();
-    return () => {
-      cancelled = true;
-    };
+      const [featuredData, offersData] = await Promise.all([
+        featuredRes.json(),
+        offersRes.json(),
+      ]);
+
+      setFeatured(featuredData.products ?? []);
+      setOffers(offersData.products ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch groceries.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    syncCartQtyMap();
+    void loadCatalog(true);
+
+    let timerId: number | null = null;
+    const defer = (fn: () => void) => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(fn, 0);
+    };
+
+    const onCartChanged = () => defer(() => syncCartQtyMap());
+    const onOrderChanged = () =>
+      defer(() => {
+        syncCartQtyMap();
+        void loadCatalog(false);
+      });
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        defer(() => {
+          syncCartQtyMap();
+          void loadCatalog(false);
+        });
+      }
+    };
+
+    window.addEventListener(CART_UPDATED_EVENT, onCartChanged);
+    window.addEventListener('storage', onCartChanged);
+    window.addEventListener(ORDER_PLACED_EVENT, onOrderChanged);
+    window.addEventListener(ORDER_UPDATED_EVENT, onOrderChanged);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener(CART_UPDATED_EVENT, onCartChanged);
+      window.removeEventListener('storage', onCartChanged);
+      window.removeEventListener(ORDER_PLACED_EVENT, onOrderChanged);
+      window.removeEventListener(ORDER_UPDATED_EVENT, onOrderChanged);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loadCatalog, syncCartQtyMap]);
+
   const handleAddToCart = useCallback(
-    (product: Product) => {
+    (product: Product, qty = 1) => {
+      const dbStock = Math.max(0, Number(product.stock ?? 0));
+      if (dbStock <= 0) {
+        toast.error(`${product.name} is out of stock.`);
+        return;
+      }
+
       const current = readCartFromStorage();
       const existingIndex = current.findIndex(
         (item) => item._id === product._id || item.productId === product._id
       );
 
+      const existingQty = existingIndex >= 0 ? Math.max(0, Number(current[existingIndex].qty) || 0) : 0;
+      const remaining = Math.max(0, dbStock - existingQty);
+      if (remaining <= 0) {
+        toast.error(`You already have all available ${product.name} in your cart.`);
+        return;
+      }
+
+      const addQty = Math.min(Math.max(1, Math.floor(qty)), remaining);
       const unitPrice = getEffectivePrice(product);
       const image = getProductImage(product);
 
       const next: CartItem[] =
         existingIndex >= 0
           ? current.map((item, idx) =>
-              idx === existingIndex ? { ...item, qty: item.qty + 1 } : item
+              idx === existingIndex ? { ...item, qty: item.qty + addQty } : item
             )
           : [
               ...current,
@@ -430,12 +486,13 @@ export default function HomeCatalogSections({
                 unit: product.unit,
                 price: unitPrice,
                 image,
-                qty: 1,
+                qty: addQty,
               },
             ];
 
       try {
         window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
+        syncCartQtyMap();
         window.dispatchEvent(new Event(CART_UPDATED_EVENT));
         if (openCartOnAdd) {
           window.dispatchEvent(new Event(CART_OPEN_EVENT));
@@ -445,10 +502,10 @@ export default function HomeCatalogSections({
         return;
       }
 
-      onAddToCart?.(product);
-      toast.success(`Added ${product.name} to GreenBasket`);
+      onAddToCart?.(product, addQty);
+      toast.success(`Added ${addQty} × ${product.name} to GreenBasket`);
     },
-    [onAddToCart, openCartOnAdd]
+    [onAddToCart, openCartOnAdd, syncCartQtyMap]
   );
 
   const firstFeaturedHref = featured[0] ? `/products/${featured[0]._id}` : '/shop';
@@ -490,6 +547,7 @@ export default function HomeCatalogSections({
                   key={product._id}
                   product={product}
                   index={idx}
+                  reservedInCart={cartQtyMap[product._id] || 0}
                   onAddToCart={handleAddToCart}
                 />
               ))}
@@ -545,6 +603,7 @@ export default function HomeCatalogSections({
                   key={product._id}
                   product={product}
                   index={idx}
+                  reservedInCart={cartQtyMap[product._id] || 0}
                   onAddToCart={handleAddToCart}
                 />
               ))}

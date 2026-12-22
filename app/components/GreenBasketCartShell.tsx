@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShoppingBag } from 'lucide-react';
 import { motion } from 'framer-motion';
 import Cart, { type CartItem } from './Cart';
@@ -8,6 +8,7 @@ import Cart, { type CartItem } from './Cart';
 export const CART_STORAGE_KEY = 'greenbasket_cart_items';
 export const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
 export const CART_OPEN_EVENT = 'greenbasket-cart-open';
+const ORDER_PLACED_EVENT = 'greenbasket_order_placed';
 
 function readStoredCart(): CartItem[] {
   if (typeof window === 'undefined') return [];
@@ -25,6 +26,7 @@ export default function GreenBasketCartShell() {
   const [isOpen, setIsOpen] = useState(false);
   const [items, setItems] = useState<CartItem[]>([]);
   const [mounted, setMounted] = useState(false);
+  const pendingPersistRef = useRef(false);
 
   const syncCart = useCallback(() => {
     setItems(readStoredCart());
@@ -43,23 +45,38 @@ export default function GreenBasketCartShell() {
     window.addEventListener('storage', onStorage);
     window.addEventListener(CART_UPDATED_EVENT, onCartUpdated);
     window.addEventListener(CART_OPEN_EVENT, onCartOpen);
+    window.addEventListener(ORDER_PLACED_EVENT, onCartUpdated);
 
     return () => {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(CART_UPDATED_EVENT, onCartUpdated);
       window.removeEventListener(CART_OPEN_EVENT, onCartOpen);
+      window.removeEventListener(ORDER_PLACED_EVENT, onCartUpdated);
     };
   }, [syncCart]);
+
+  // Persist to localStorage and notify listeners strictly outside setState updaters
+  useEffect(() => {
+    if (!mounted || !pendingPersistRef.current) return;
+    pendingPersistRef.current = false;
+
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    const id = window.setTimeout(() => {
+      window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+    }, 0);
+
+    return () => window.clearTimeout(id);
+  }, [items, mounted]);
 
   const commitCart = useCallback((updater: (prev: CartItem[]) => CartItem[]) => {
     setItems((prev) => {
       const next = updater(prev);
-      try {
-        window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
-        window.dispatchEvent(new Event(CART_UPDATED_EVENT));
-      } catch {
-        // Ignore storage quota errors
-      }
+      pendingPersistRef.current = true;
       return next;
     });
   }, []);

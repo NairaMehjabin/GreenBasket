@@ -1,14 +1,17 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Check, Minus, Plus, X } from 'lucide-react';
 import type { Product } from './types/product';
 
 interface GroceryCardProps {
   product: Product;
   index?: number;
-  onAddToCart?: (product: Product) => void;
+  reservedInCart?: number;
+  onAddToCart?: (product: Product, qty?: number) => void;
+  onAddQuantityToCart?: (product: Product, qty: number) => void;
 }
 
 type GroceryShape = 'apple' | 'loaf' | 'bottle' | 'berry';
@@ -140,20 +143,101 @@ function GroceryCrown({ shape }: { shape: GroceryShape }) {
 export default function GroceryCard({
   product,
   index = 0,
+  reservedInCart = 0,
   onAddToCart,
+  onAddQuantityToCart,
 }: GroceryCardProps) {
   const hasDiscount =
     typeof product.discountPrice === 'number' &&
     product.discountPrice > 0 &&
     product.discountPrice < product.price;
 
+  const unitPrice = hasDiscount ? product.discountPrice! : product.price;
+
   const discountPct = hasDiscount
     ? Math.round(((product.price - product.discountPrice!) / product.price) * 100)
     : 0;
 
-  const isOut = Number(product.stock ?? 0) <= 0;
-  const isLow = !isOut && product.stock <= 10;
+  const dbStock = Math.max(0, Number(product.stock ?? 0));
+  const reserved = Math.max(0, Number(reservedInCart || 0));
+  const maxSelectable = Math.max(0, dbStock - reserved);
 
+  const isOut = dbStock <= 0;
+  const isCartCapped = !isOut && maxSelectable <= 0;
+  const isLow = !isOut && dbStock <= 10;
+
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [quantity, setQuantity] = useState(1);
+  const [inputValue, setInputValue] = useState('1');
+
+  useEffect(() => {
+    if (isOut || isCartCapped) {
+      setPickerOpen(false);
+      setQuantity(1);
+      setInputValue('1');
+    } else if (quantity > maxSelectable) {
+      setQuantity(maxSelectable);
+      setInputValue(String(maxSelectable));
+    }
+  }, [isOut, isCartCapped, maxSelectable, quantity]);
+
+  const clampQty = (raw: number) => {
+    if (maxSelectable <= 0) return 0;
+    if (!Number.isFinite(raw) || raw < 1) return 1;
+    return Math.min(maxSelectable, Math.floor(raw));
+  };
+
+  const updateQuantity = (nextQty: number) => {
+    const clamped = clampQty(nextQty);
+    setQuantity(clamped);
+    setInputValue(String(clamped));
+  };
+
+  const handleOpenPicker = () => {
+    if (isOut || isCartCapped) return;
+    setQuantity(1);
+    setInputValue('1');
+    setPickerOpen(true);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digitsOnly = e.target.value.replace(/[^\d]/g, '');
+    setInputValue(digitsOnly);
+
+    if (!digitsOnly || maxSelectable <= 0) return;
+    const parsed = parseInt(digitsOnly, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const clamped = Math.min(maxSelectable, parsed);
+      setQuantity(clamped);
+      if (parsed > maxSelectable) {
+        setInputValue(String(clamped));
+      }
+    }
+  };
+
+  const handleInputBlur = () => {
+    if (maxSelectable <= 0) return;
+    const parsed = parseInt(inputValue, 10);
+    updateQuantity(Number.isFinite(parsed) && parsed >= 1 ? parsed : 1);
+  };
+
+  const handleConfirmAdd = () => {
+    if (isOut || isCartCapped || maxSelectable <= 0) return;
+    const finalQty = clampQty(parseInt(inputValue, 10) || quantity);
+    if (finalQty <= 0) return;
+
+    if (onAddQuantityToCart) {
+      onAddQuantityToCart(product, finalQty);
+    } else if (onAddToCart) {
+      onAddToCart(product, finalQty);
+    }
+
+    setPickerOpen(false);
+    setQuantity(1);
+    setInputValue('1');
+  };
+
+  const lineTotal = unitPrice * quantity;
   const shape = resolveShape(product.category, index);
   const cfg = SHAPE_CONFIG[shape];
 
@@ -213,12 +297,20 @@ export default function GroceryCard({
               className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                 isOut
                   ? 'bg-[#de5b2d]/15 text-[#de5b2d]'
-                  : isLow
-                    ? 'bg-[#e5b83b]/35 text-[#2b2a16]'
-                    : 'bg-[#4f772d]/15 text-[#394d22]'
+                  : isCartCapped
+                    ? 'bg-[#394d22]/15 text-[#394d22]'
+                    : isLow
+                      ? 'bg-[#e5b83b]/35 text-[#2b2a16]'
+                      : 'bg-[#4f772d]/15 text-[#394d22]'
               }`}
             >
-              {isOut ? 'OUT OF STOCK' : isLow ? `${product.stock} left` : 'In stock'}
+              {isOut
+                ? 'OUT OF STOCK'
+                : isCartCapped
+                  ? 'ALL IN CART'
+                  : isLow
+                    ? `${maxSelectable} left`
+                    : 'In stock'}
             </span>
           </div>
 
@@ -232,27 +324,111 @@ export default function GroceryCard({
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-2 rounded-full border border-[#394d22]/15 bg-[#FFFDF5] px-3.5 py-2">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-lg font-black text-[#2b2a16]">
-              ৳{hasDiscount ? product.discountPrice : product.price}
-            </span>
-            {hasDiscount && (
-              <span className="font-mono text-xs text-[#556B2F]/55 line-through">
-                ৳{product.price}
-              </span>
+        <div className="mt-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 rounded-full border border-[#394d22]/15 bg-[#FFFDF5] px-3.5 py-2">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-lg font-black text-[#2b2a16]">৳{unitPrice}</span>
+              {hasDiscount && (
+                <span className="font-mono text-xs text-[#556B2F]/55 line-through">
+                  ৳{product.price}
+                </span>
+              )}
+            </div>
+
+            {!pickerOpen ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                disabled={isOut || isCartCapped}
+                onClick={handleOpenPicker}
+                className="cursor-pointer rounded-full bg-[#556B2F] px-4 py-1.5 font-mono text-[11px] font-bold tracking-[0.1em] text-[#FFFDF5] uppercase transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isOut ? 'OUT OF STOCK' : isCartCapped ? 'IN CART' : '+ Cart'}
+              </motion.button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                aria-label="Close amount controller"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#394d22]/20 bg-[#eef3e2] text-[#394d22] transition-colors hover:bg-[#de5b2d] hover:text-[#FFFDF5]"
+              >
+                <X size={13} />
+              </button>
             )}
           </div>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.92 }}
-            disabled={isOut}
-            onClick={() => onAddToCart?.(product)}
-            className="cursor-pointer rounded-full bg-[#556B2F] px-4 py-1.5 font-mono text-[11px] font-bold tracking-[0.1em] text-[#FFFDF5] uppercase transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {isOut ? 'OUT OF STOCK' : '+ Cart'}
-          </motion.button>
+          <AnimatePresence initial={false}>
+            {pickerOpen && !isOut && !isCartCapped && (
+              <motion.div
+                initial={{ opacity: 0, height: 0, y: -4 }}
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={{ opacity: 0, height: 0, y: -4 }}
+                transition={{ duration: 0.18 }}
+                className="overflow-hidden"
+              >
+                <div className="space-y-2.5 rounded-2xl border-2 border-[#394d22]/20 bg-[#eef3e2]/75 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center rounded-full border border-[#394d22]/25 bg-[#FFFDF5] p-0.5">
+                      <button
+                        type="button"
+                        disabled={quantity <= 1}
+                        onClick={() => updateQuantity(quantity - 1)}
+                        aria-label="Decrease quantity"
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#394d22] transition-colors hover:bg-[#eef3e2] disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Minus size={13} />
+                      </button>
+
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`Quantity for ${product.name}`}
+                        value={inputValue}
+                        onChange={handleInputChange}
+                        onBlur={handleInputBlur}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleConfirmAdd();
+                          }
+                        }}
+                        className="w-12 bg-transparent text-center font-mono text-xs font-black text-[#2b2a16] outline-none"
+                      />
+
+                      <button
+                        type="button"
+                        disabled={quantity >= maxSelectable}
+                        onClick={() => updateQuantity(quantity + 1)}
+                        aria-label="Increase quantity"
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#394d22] transition-colors hover:bg-[#eef3e2] disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="block font-mono text-[9px] font-bold tracking-wider text-[#556B2F] uppercase">
+                        Subtotal
+                      </span>
+                      <span className="font-mono text-sm font-black text-[#2b2a16]">
+                        ৳{lineTotal.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onClick={handleConfirmAdd}
+                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#de5b2d] px-4 py-2 font-mono text-[11px] font-bold tracking-[0.12em] text-[#FFFDF5] uppercase shadow-sm transition-colors hover:bg-[#556B2F]"
+                  >
+                    <Check size={13} />
+                    <span>Add {quantity} to Cart · ৳{lineTotal.toLocaleString()}</span>
+                  </motion.button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </motion.article>
