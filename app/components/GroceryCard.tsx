@@ -2,8 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, Minus, Plus, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { authClient } from '../../lib/authClient';
 import type { Product } from './types/product';
 
 interface GroceryCardProps {
@@ -13,6 +16,11 @@ interface GroceryCardProps {
   onAddToCart?: (product: Product, qty?: number) => void;
   onAddQuantityToCart?: (product: Product, qty: number) => void;
 }
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
 
 type GroceryShape = 'apple' | 'loaf' | 'bottle' | 'berry';
 
@@ -147,6 +155,50 @@ export default function GroceryCard({
   onAddToCart,
   onAddQuantityToCart,
 }: GroceryCardProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { data: sessionData } = authClient.useSession();
+
+  const [hasBackendUser, setHasBackendUser] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkAuth() {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          if (active) setHasBackendUser(false);
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (active) setHasBackendUser(Boolean(data?.user));
+      } catch {
+        if (active) setHasBackendUser(false);
+      }
+    }
+
+    checkAuth();
+
+    const onAuthChanged = () => checkAuth();
+    window.addEventListener('greenbasket-auth-changed', onAuthChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('greenbasket-auth-changed', onAuthChanged);
+    };
+  }, [pathname, sessionData?.user?.id]);
+
+  const isAuthenticated = Boolean(hasBackendUser || sessionData?.user);
+
+  const redirectToSignIn = () => {
+    const target = pathname && pathname.startsWith('/') ? pathname : '/shop';
+    toast('Sign in to add items to your cart.', { icon: '🧺' });
+    router.push(`/sign-in?redirect=${encodeURIComponent(target)}`);
+  };
+
   const hasDiscount =
     typeof product.discountPrice === 'number' &&
     product.discountPrice > 0 &&
@@ -171,7 +223,7 @@ export default function GroceryCard({
   const [inputValue, setInputValue] = useState('1');
 
   useEffect(() => {
-    if (isOut || isCartCapped) {
+    if (!isAuthenticated || isOut || isCartCapped) {
       setPickerOpen(false);
       setQuantity(1);
       setInputValue('1');
@@ -179,7 +231,7 @@ export default function GroceryCard({
       setQuantity(maxSelectable);
       setInputValue(String(maxSelectable));
     }
-  }, [isOut, isCartCapped, maxSelectable, quantity]);
+  }, [isAuthenticated, isOut, isCartCapped, maxSelectable, quantity]);
 
   const clampQty = (raw: number) => {
     if (maxSelectable <= 0) return 0;
@@ -194,6 +246,10 @@ export default function GroceryCard({
   };
 
   const handleOpenPicker = () => {
+    if (!isAuthenticated) {
+      redirectToSignIn();
+      return;
+    }
     if (isOut || isCartCapped) return;
     setQuantity(1);
     setInputValue('1');
@@ -222,6 +278,10 @@ export default function GroceryCard({
   };
 
   const handleConfirmAdd = () => {
+    if (!isAuthenticated) {
+      redirectToSignIn();
+      return;
+    }
     if (isOut || isCartCapped || maxSelectable <= 0) return;
     const finalQty = clampQty(parseInt(inputValue, 10) || quantity);
     if (finalQty <= 0) return;
@@ -339,11 +399,17 @@ export default function GroceryCard({
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.92 }}
-                disabled={isOut || isCartCapped}
+                disabled={isOut || (isAuthenticated && isCartCapped)}
                 onClick={handleOpenPicker}
                 className="cursor-pointer rounded-full bg-[#556B2F] px-4 py-1.5 font-mono text-[11px] font-bold tracking-[0.1em] text-[#FFFDF5] uppercase transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {isOut ? 'OUT OF STOCK' : isCartCapped ? 'IN CART' : '+ Cart'}
+                {isOut
+                  ? 'OUT OF STOCK'
+                  : !isAuthenticated
+                    ? 'Sign in to add'
+                    : isCartCapped
+                      ? 'IN CART'
+                      : '+ Cart'}
               </motion.button>
             ) : (
               <button
@@ -358,7 +424,7 @@ export default function GroceryCard({
           </div>
 
           <AnimatePresence initial={false}>
-            {pickerOpen && !isOut && !isCartCapped && (
+            {pickerOpen && isAuthenticated && !isOut && !isCartCapped && (
               <motion.div
                 initial={{ opacity: 0, height: 0, y: -4 }}
                 animate={{ opacity: 1, height: 'auto', y: 0 }}

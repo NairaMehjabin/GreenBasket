@@ -5,15 +5,18 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { ArrowUp, Lock, LogOut, ShieldCheck, Sparkles, Store } from 'lucide-react';
-import { authClient } from '../../lib/authClient.ts';
+import { authClient } from '../../lib/authClient';
 import type { NavbarUser, UserRole } from './GreenBasketNavbar';
 
 interface GreenBasketFooterProps {
   user?: NavbarUser | null;
-  onLogout?: () => void;
+  onLogout?: () => Promise<void> | void;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
 
 const ROLE_DASHBOARD_HREF: Record<UserRole, string> = {
   admin: '/dashboard/admin',
@@ -26,6 +29,14 @@ const ROLE_LABEL: Record<UserRole, string> = {
   manager: 'Store Desk',
   customer: 'My Dashboard',
 };
+
+function getRoleProfileHref(role: UserRole, userId?: string): string {
+  if (role === 'admin') return '/profile/admin';
+  if (role === 'manager') {
+    return userId ? `/profile/manager/${encodeURIComponent(userId)}` : '/dashboard/manager';
+  }
+  return '/profile/customer';
+}
 
 function normalizeRole(role?: string): UserRole {
   const val = (role || '').toLowerCase();
@@ -41,6 +52,8 @@ interface SnakyTomatoConfig {
   variant: 'tomato' | 'olive';
   phase: number;
   locked?: boolean;
+  wide?: boolean;
+  authMode?: 'sign-in' | 'sign-up';
 }
 
 function SnakyTomatoPill({
@@ -53,6 +66,9 @@ function SnakyTomatoPill({
   onLockedClick: (href: string) => void;
 }) {
   const fill = cfg.variant === 'olive' ? '#556B2F' : '#de5b2d';
+  const sizeClass = cfg.wide
+    ? 'h-[50px] min-w-[152px] px-5 sm:h-[54px] sm:min-w-[172px] sm:px-6'
+    : 'h-[48px] min-w-[104px] px-3.5 sm:h-[52px] sm:min-w-[116px]';
 
   const body = (
     <motion.div
@@ -71,9 +87,10 @@ function SnakyTomatoPill({
       whileTap={{ scale: 0.95 }}
       className="group relative flex flex-col items-center select-none"
     >
-      <div className="relative flex h-[48px] min-w-[104px] items-center justify-center px-3.5 sm:h-[52px] sm:min-w-[116px]">
+      <div className={`relative flex ${sizeClass} items-center justify-center`}>
         <svg
           viewBox="0 0 156 76"
+          preserveAspectRatio="none"
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible drop-shadow-[0_6px_12px_rgba(58,49,38,0.18)]"
         >
@@ -86,6 +103,7 @@ function SnakyTomatoPill({
             fill={fill}
             stroke="#FFFDF5"
             strokeWidth="2.2"
+            vectorEffect="non-scaling-stroke"
             className="transition-colors duration-200 group-hover:fill-[#394d22]"
           />
           <polygon
@@ -95,7 +113,7 @@ function SnakyTomatoPill({
           />
         </svg>
 
-        <span className="relative z-10 flex items-center gap-1.5 pt-1.5 font-mono text-[11px] font-black tracking-wider text-[#FFFDF5] uppercase">
+        <span className="relative z-10 flex items-center gap-1.5 pt-1.5 font-mono text-[11px] font-black tracking-wider whitespace-nowrap text-[#FFFDF5] uppercase">
           {cfg.locked && <Lock className="h-3 w-3 shrink-0" />}
           <span>{cfg.label}</span>
         </span>
@@ -132,6 +150,7 @@ export default function GreenBasketFooter({
   const { data: sessionData } = authClient.useSession();
 
   const [fetchedUser, setFetchedUser] = useState<NavbarUser | null>(null);
+  const [fetchedUserId, setFetchedUserId] = useState<string | undefined>(undefined);
   const [year, setYear] = useState<number>(2026);
 
   useEffect(() => {
@@ -148,11 +167,16 @@ export default function GreenBasketFooter({
           credentials: 'include',
         });
         if (!res.ok) {
-          if (active) setFetchedUser(null);
+          if (active) {
+            setFetchedUser(null);
+            setFetchedUserId(undefined);
+          }
           return;
         }
         const data = await res.json().catch(() => null);
         if (active && data?.user) {
+          const id = data.user.id || data.user._id || data.user.authUserId;
+          setFetchedUserId(id ? String(id) : undefined);
           setFetchedUser({
             name: data.user.name || 'Member',
             email: data.user.email || '',
@@ -161,7 +185,10 @@ export default function GreenBasketFooter({
           });
         }
       } catch {
-        if (active) setFetchedUser(null);
+        if (active) {
+          setFetchedUser(null);
+          setFetchedUserId(undefined);
+        }
       }
     }
 
@@ -190,28 +217,40 @@ export default function GreenBasketFooter({
 
   const isAuthenticated = Boolean(activeUser);
   const dashboardHref = activeUser ? ROLE_DASHBOARD_HREF[activeUser.role] : '/dashboard/customer';
+  const sessionUserId =
+    fetchedUserId ?? (sessionData?.user as { id?: string } | undefined)?.id;
+  const profileHref = activeUser
+    ? getRoleProfileHref(activeUser.role, sessionUserId)
+    : '/profile/customer';
+
+  const getAuthHref = (mode: 'sign-in' | 'sign-up', redirect?: string) => {
+    const target = mode === 'sign-in' ? '/sign-in' : '/sign-up';
+    return redirect ? `${target}?redirect=${encodeURIComponent(redirect)}` : target;
+  };
 
   const handleProtectedNav = (targetHref: string) => {
-    router.push(`/sign-in?redirect=${encodeURIComponent(targetHref)}`);
+    router.push(getAuthHref('sign-in', targetHref));
   };
 
   const handleLogoutClick = async () => {
-    if (onLogout) {
-      onLogout();
-      return;
-    }
     try {
-      await fetch(`${API_BASE}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      await authClient.signOut();
+      if (onLogout) {
+        await onLogout();
+      } else {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        await authClient.signOut();
+      }
     } catch {
-      // Fallback to dedicated sign-out route
+      // Still clear local UI state and route to /sign-in
     } finally {
       setFetchedUser(null);
+      setFetchedUserId(undefined);
       window.dispatchEvent(new Event('greenbasket-auth-changed'));
-      router.replace('/sign-out');
+      router.replace('/sign-in');
+      router.refresh();
     }
   };
 
@@ -221,12 +260,12 @@ export default function GreenBasketFooter({
 
   const publicRoutes = useMemo(
     () => [
-      { label: 'Home', href: '/' },
-      { label: 'Shop All Groceries', href: '/shop' },
+      { id: 'home', label: 'Home', href: '/' },
+      { id: 'shop', label: 'Shop All Groceries', href: '/shop' },
       ...(!isAuthenticated
         ? [
-            { label: 'Sign In', href: '/sign-in' },
-            { label: 'Create Account', href: '/sign-up' },
+            { id: 'signin', label: 'Sign In', href: '/sign-in' },
+            { id: 'signup', label: 'Create Account', href: '/sign-up' },
           ]
         : []),
     ],
@@ -241,10 +280,10 @@ export default function GreenBasketFooter({
       },
       {
         label: 'Profile Settings',
-        href: `${dashboardHref}/profile`,
+        href: profileHref,
       },
     ],
-    [activeUser, dashboardHref]
+    [activeUser, dashboardHref, profileHref]
   );
 
   const snakyTomatoes: SnakyTomatoConfig[] = useMemo(() => {
@@ -258,30 +297,44 @@ export default function GreenBasketFooter({
         variant: 'tomato',
         phase: 1.3,
         locked: !isAuthenticated,
+        wide: true,
       },
     ];
 
     if (!isAuthenticated) {
       items.push(
-        { id: 'signin', label: 'Sign In', href: '/sign-in', variant: 'olive', phase: 1.95 },
-        { id: 'signup', label: 'Sign Up', href: '/sign-up', variant: 'tomato', phase: 2.6 }
+        {
+          id: 'signin',
+          label: 'Sign In',
+          href: '/sign-in',
+          variant: 'olive',
+          phase: 1.95,
+          authMode: 'sign-in',
+        },
+        {
+          id: 'signup',
+          label: 'Sign Up',
+          href: '/sign-up',
+          variant: 'tomato',
+          phase: 2.6,
+          authMode: 'sign-up',
+        }
       );
     } else {
       items.push({
         id: 'profile',
         label: 'Profile',
-        href: `${dashboardHref}/profile`,
+        href: profileHref,
         variant: 'olive',
         phase: 1.95,
       });
     }
 
     return items;
-  }, [activeUser, dashboardHref, isAuthenticated]);
+  }, [activeUser, dashboardHref, isAuthenticated, profileHref]);
 
   return (
     <footer className="relative mt-8 w-full overflow-visible bg-[#eef3e2] pt-10 pb-8 text-[#2b2a16] select-none">
-      {/* Sealed Wavy Ridge (#FFFDF5 fills above the wave so no gap stays above it) */}
       <div className="pointer-events-none absolute top-0 left-0 h-[112px] w-full -translate-y-[108px] overflow-hidden bg-[#FFFDF5] leading-none">
         <motion.div
           animate={{ x: ['-2%', '2%', '-2%'] }}
@@ -303,7 +356,6 @@ export default function GreenBasketFooter({
         </motion.div>
       </div>
 
-      {/* Soft Decorative Accents */}
       <motion.div
         animate={{ y: [0, -6, 0], scale: [1, 1.05, 1] }}
         transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
@@ -317,7 +369,6 @@ export default function GreenBasketFooter({
 
       <div className="relative z-10 -mt-px mx-auto max-w-6xl px-4 sm:px-6">
         <div className="grid gap-10 border-b border-[#394d22]/15 pb-10 md:grid-cols-[1.35fr_1fr_1fr_1fr]">
-          {/* Brand Column */}
           <div className="space-y-3">
             <div className="flex items-center gap-3">
               <img
@@ -345,7 +396,6 @@ export default function GreenBasketFooter({
             </div>
           </div>
 
-          {/* Public Routes */}
           <div>
             <h3 className="mb-3 flex items-center gap-1.5 font-mono text-xs font-black tracking-[0.18em] text-[#394d22] uppercase">
               <Store className="h-3.5 w-3.5 text-[#556B2F]" />
@@ -353,7 +403,7 @@ export default function GreenBasketFooter({
             </h3>
             <ul className="space-y-2 text-sm font-medium">
               {publicRoutes.map((item) => (
-                <li key={item.href}>
+                <li key={item.id}>
                   <Link
                     href={item.href}
                     className="inline-flex items-center gap-1.5 text-[#2b2a16]/85 transition hover:text-[#de5b2d]"
@@ -365,7 +415,6 @@ export default function GreenBasketFooter({
             </ul>
           </div>
 
-          {/* Auth-Gated Private Routes */}
           <div>
             <h3 className="mb-3 flex items-center gap-1.5 font-mono text-xs font-black tracking-[0.18em] text-[#394d22] uppercase">
               {isAuthenticated ? (
@@ -402,7 +451,6 @@ export default function GreenBasketFooter({
             </ul>
           </div>
 
-          {/* Session Actions */}
           <div className="space-y-3">
             <h3 className="font-mono text-xs font-black tracking-[0.18em] text-[#394d22] uppercase">
               Session
@@ -440,7 +488,6 @@ export default function GreenBasketFooter({
           </div>
         </div>
 
-        {/* Bottom Snaky Tomato Strip */}
         <div className="relative mt-8 rounded-[2rem] border-2 border-[#394d22]/20 bg-[#FFFDF5] px-4 pt-6 pb-4">
           <svg
             viewBox="0 0 1200 72"

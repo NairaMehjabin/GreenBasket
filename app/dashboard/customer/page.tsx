@@ -425,15 +425,17 @@ export default function CustomerDashboardPage() {
     }
   };
 
-  const handleLogout = async () => {
+const handleLogout = async () => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' });
       await authClient.signOut();
     } catch {
-      // Fallback to route
+      // Still clear local UI state and route to /sign-in
     } finally {
+      setProfile(null);
       window.dispatchEvent(new Event('greenbasket-auth-changed'));
-      router.replace('/sign-out');
+      router.replace('/sign-in');
+      router.refresh();
     }
   };
 
@@ -467,8 +469,8 @@ export default function CustomerDashboardPage() {
         <div
           style={{
             backgroundImage:
-              'linear-gradient(to right, rgba(57, 77, 34, 0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(57, 77, 34, 0.045) 1px, transparent 1px)',
-            backgroundSize: '28px 28px',
+              'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
+            backgroundSize: '22px 22px',
           }}
           className="absolute inset-0"
         />

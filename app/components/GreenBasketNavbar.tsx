@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
-import { authClient } from '../../lib/authClient.ts';
+import { ChevronDown } from 'lucide-react';
+import { authClient } from '../../lib/authClient';
 
 export type UserRole = 'admin' | 'manager' | 'customer';
 
@@ -18,10 +19,13 @@ export interface NavbarUser {
 interface GreenBasketNavbarProps {
   user?: NavbarUser | null;
   cartCount?: number;
-  onLogout?: () => void;
+  onLogout?: () => Promise<void> | void;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
 
 const ROLE_DASHBOARD_HREF: Record<UserRole, string> = {
   admin: '/dashboard/admin',
@@ -34,6 +38,14 @@ const ROLE_LABEL: Record<UserRole, string> = {
   manager: 'Store Desk',
   customer: 'My Dashboard',
 };
+
+function getRoleProfileHref(role: UserRole, userId?: string): string {
+  if (role === 'admin') return '/profile/admin';
+  if (role === 'manager') {
+    return userId ? `/profile/manager/${encodeURIComponent(userId)}` : '/dashboard/manager';
+  }
+  return '/profile/customer';
+}
 
 function normalizeRole(role?: string): UserRole {
   const val = (role || '').toLowerCase();
@@ -155,7 +167,7 @@ function HangingTomatoNode({
         onClick={onClick}
         aria-label={ariaLabel}
         style={wrapperStyle}
-        className="focus:outline-none"
+        className="cursor-pointer focus:outline-none"
       >
         {content}
       </button>
@@ -184,6 +196,7 @@ export default function GreenBasketNavbar({
   const { data: sessionData } = authClient.useSession();
 
   const [fetchedUser, setFetchedUser] = useState<NavbarUser | null>(null);
+  const [fetchedUserId, setFetchedUserId] = useState<string | undefined>(undefined);
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -198,11 +211,16 @@ export default function GreenBasketNavbar({
           credentials: 'include',
         });
         if (!res.ok) {
-          if (active) setFetchedUser(null);
+          if (active) {
+            setFetchedUser(null);
+            setFetchedUserId(undefined);
+          }
           return;
         }
         const data = await res.json().catch(() => null);
         if (active && data?.user) {
+          const id = data.user.id || data.user._id || data.user.authUserId;
+          setFetchedUserId(id ? String(id) : undefined);
           setFetchedUser({
             name: data.user.name || 'Member',
             email: data.user.email || '',
@@ -211,7 +229,10 @@ export default function GreenBasketNavbar({
           });
         }
       } catch {
-        if (active) setFetchedUser(null);
+        if (active) {
+          setFetchedUser(null);
+          setFetchedUserId(undefined);
+        }
       }
     }
 
@@ -256,35 +277,47 @@ export default function GreenBasketNavbar({
   const handleLogoutClick = async () => {
     setProfileOpen(false);
     setMenuOpen(false);
-    if (onLogout) {
-      onLogout();
-      return;
-    }
     try {
-      await fetch(`${API_BASE}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      await authClient.signOut();
+      if (onLogout) {
+        await onLogout();
+      } else {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        await authClient.signOut();
+      }
     } catch {
-      // Fallback to dedicated sign-out route
+      // Still clear local UI state and route to /sign-in
     } finally {
       setFetchedUser(null);
+      setFetchedUserId(undefined);
       window.dispatchEvent(new Event('greenbasket-auth-changed'));
-      router.replace('/sign-out');
+      router.replace('/sign-in');
+      router.refresh();
     }
   };
 
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' : pathname?.startsWith(href);
 
-  const dashboardHref = activeUser ? ROLE_DASHBOARD_HREF[activeUser.role] : '/dashboard';
+  const dashboardHref = activeUser ? ROLE_DASHBOARD_HREF[activeUser.role] : '/dashboard/customer';
+  const sessionUserId =
+    fetchedUserId ?? (sessionData?.user as { id?: string } | undefined)?.id;
+  const profileHref = activeUser
+    ? getRoleProfileHref(activeUser.role, sessionUserId)
+    : '/profile/customer';
 
   const navLinks = [
     { label: 'Home', href: '/' },
     { label: 'Shop', href: '/shop' },
     { label: 'Orders', href: '/orders' },
-    ...(activeUser ? [{ label: 'Dashboard', href: dashboardHref }] : []),
+    ...(activeUser
+      ? [
+          { label: 'Dashboard', href: dashboardHref },
+          { label: 'Profile', href: profileHref },
+        ]
+      : []),
   ];
 
   const centerBrandCircle = (sizeClass = 'h-16 w-16 sm:h-20 sm:w-20') => (
@@ -310,10 +343,10 @@ export default function GreenBasketNavbar({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 6, scale: 0.97 }}
           transition={{ duration: 0.16 }}
-          className="absolute top-[98px] right-0 z-50 w-56 rounded-2xl border border-[#556B2F]/25 bg-[#FFFDF5] p-2 shadow-xl"
+          className="absolute top-[calc(100%+10px)] right-0 z-50 w-56 rounded-2xl border border-[#394d22]/25 bg-[#FFFDF5] p-2 shadow-[0_14px_32px_rgba(58,49,38,0.16)]"
         >
-          <div className="border-b border-[#556B2F]/12 px-3 py-2">
-            <p className="truncate text-sm font-bold text-[#2a3518]">{activeUser?.name}</p>
+          <div className="border-b border-[#394d22]/12 px-3 py-2">
+            <p className="truncate text-sm font-bold text-[#2b2a16]">{activeUser?.name}</p>
             <p className="truncate font-mono text-[11px] text-[#556B2F]">
               {activeUser ? ROLE_LABEL[activeUser.role] : ''}
             </p>
@@ -321,21 +354,21 @@ export default function GreenBasketNavbar({
           <Link
             href={dashboardHref}
             role="menuitem"
-            className="mt-1 block rounded-xl px-3 py-2 text-sm font-medium text-[#2a3518] transition hover:bg-[#eef3e2]"
+            className="mt-1 block rounded-xl px-3 py-2 text-sm font-medium text-[#2b2a16] transition hover:bg-[#eef3e2]"
           >
             Dashboard
           </Link>
           <Link
             href="/orders"
             role="menuitem"
-            className="block rounded-xl px-3 py-2 text-sm font-medium text-[#2a3518] transition hover:bg-[#eef3e2]"
+            className="block rounded-xl px-3 py-2 text-sm font-medium text-[#2b2a16] transition hover:bg-[#eef3e2]"
           >
             My Orders
           </Link>
           <Link
-            href={`${dashboardHref}/profile`}
+            href={profileHref}
             role="menuitem"
-            className="block rounded-xl px-3 py-2 text-sm font-medium text-[#2a3518] transition hover:bg-[#eef3e2]"
+            className="block rounded-xl px-3 py-2 text-sm font-medium text-[#2b2a16] transition hover:bg-[#eef3e2]"
           >
             Profile Settings
           </Link>
@@ -343,7 +376,7 @@ export default function GreenBasketNavbar({
             type="button"
             role="menuitem"
             onClick={handleLogoutClick}
-            className="mt-1 block w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#9b2c2c] transition hover:bg-[#fef2f2]"
+            className="mt-1 block w-full cursor-pointer rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#9b2c2c] transition hover:bg-[#fef2f2]"
           >
             Logout
           </button>
@@ -430,33 +463,11 @@ export default function GreenBasketNavbar({
                 </span>
               </HangingTomatoNode>
 
-              {activeUser && (
-                <HangingTomatoNode
-                  href={dashboardHref}
-                  stemHeight={38}
-                  dropY={20}
-                  tilt={-4}
-                  active={isActive('/dashboard')}
-                  variant="tomato"
-                  sizeClass="h-[62px] min-w-[122px]"
-                >
-                  <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
-                    Dashboard
-                  </span>
-                </HangingTomatoNode>
-              )}
-            </div>
-
-            <div className="pointer-events-auto mt-1">
-              {centerBrandCircle('h-16 w-16 sm:h-20 sm:w-20')}
-            </div>
-
-            <div className="pointer-events-auto flex items-start justify-start gap-2.5 pl-4 lg:gap-4 lg:pl-6">
               <HangingTomatoNode
                 href="/orders"
                 stemHeight={24}
                 dropY={8}
-                tilt={4}
+                tilt={-3.5}
                 active={isActive('/orders')}
                 variant="tomato"
                 sizeClass="h-[62px] min-w-[112px]"
@@ -466,16 +477,23 @@ export default function GreenBasketNavbar({
                   Orders
                 </span>
               </HangingTomatoNode>
+            </div>
 
+            <div className="pointer-events-auto mt-1">
+              {centerBrandCircle('h-16 w-16 sm:h-20 sm:w-20')}
+            </div>
+
+            <div className="pointer-events-auto flex items-start justify-start gap-3 pl-4 lg:gap-4 lg:pl-6">
               {!activeUser ? (
                 <>
                   <HangingTomatoNode
                     href="/sign-in"
-                    stemHeight={36}
-                    dropY={18}
-                    tilt={-5}
+                    stemHeight={34}
+                    dropY={16}
+                    tilt={-4.5}
                     active={isActive('/sign-in')}
                     variant="olive"
+                    ariaLabel="Go to Sign In"
                   >
                     <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
                       Sign In
@@ -490,6 +508,7 @@ export default function GreenBasketNavbar({
                     active={isActive('/sign-up')}
                     variant="tomato"
                     sizeClass="h-[62px] min-w-[112px]"
+                    ariaLabel="Go to Sign Up"
                   >
                     <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
                       Sign Up
@@ -497,34 +516,70 @@ export default function GreenBasketNavbar({
                   </HangingTomatoNode>
                 </>
               ) : (
-                <div ref={dropdownRef} className="relative">
+                <>
                   <HangingTomatoNode
-                    asButton
-                    onClick={() => setProfileOpen((prev) => !prev)}
-                    stemHeight={28}
-                    dropY={12}
-                    tilt={-3}
-                    variant="olive"
-                    sizeClass="h-[62px] min-w-[132px]"
-                    ariaLabel="Open profile menu"
+                    href={dashboardHref}
+                    stemHeight={26}
+                    dropY={10}
+                    tilt={4}
+                    active={isActive('/dashboard')}
+                    variant="tomato"
+                    sizeClass="h-[62px] min-w-[122px]"
                   >
-                    {activeUser.avatarUrl ? (
-                      <img
-                        src={activeUser.avatarUrl}
-                        alt={activeUser.name}
-                        className="h-5 w-5 rounded-full border border-[#FFFDF5] object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#FFFDF5] text-[10px] font-black text-[#556B2F]">
-                        {activeUser.name.slice(0, 1).toUpperCase()}
-                      </span>
-                    )}
-                    <span className="max-w-[82px] truncate text-xs font-extrabold tracking-wide text-[#FFFDF5]">
-                      {activeUser.name}
+                    <span className="text-xs font-extrabold tracking-wider text-[#FFFDF5] uppercase">
+                      Dashboard
                     </span>
                   </HangingTomatoNode>
-                  {renderProfileMenu()}
-                </div>
+
+                  <div ref={dropdownRef} className="relative mt-6">
+                    <div className="flex items-center overflow-hidden rounded-full border-2 border-[#394d22] bg-[#FFFDF5]/95 shadow-[0_10px_24px_rgba(58,49,38,0.14)] backdrop-blur-md">
+                      <Link
+                        href={profileHref}
+                        aria-label="Open profile"
+                        className={`flex items-center gap-2.5 py-1.5 pr-3 pl-2 transition ${
+                          isActive('/profile')
+                            ? 'bg-[#eef3e2] text-[#394d22]'
+                            : 'text-[#2b2a16] hover:bg-[#eef3e2]/70'
+                        }`}
+                      >
+                        {activeUser.avatarUrl ? (
+                          <img
+                            src={activeUser.avatarUrl}
+                            alt={activeUser.name}
+                            className="h-8 w-8 rounded-full border border-[#556B2F]/40 object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#556B2F] font-mono text-xs font-black text-[#FFFDF5]">
+                            {activeUser.name.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <div className="leading-tight">
+                          <span className="block max-w-[110px] truncate text-xs font-extrabold">
+                            Profile
+                          </span>
+                          <span className="block max-w-[110px] truncate font-mono text-[10px] text-[#556B2F]">
+                            {activeUser.name}
+                          </span>
+                        </div>
+                      </Link>
+
+                      <button
+                        type="button"
+                        onClick={() => setProfileOpen((prev) => !prev)}
+                        aria-expanded={profileOpen}
+                        aria-label="Toggle profile menu"
+                        className="flex h-11 w-9 cursor-pointer items-center justify-center border-l border-[#394d22]/15 text-[#394d22] transition hover:bg-[#eef3e2]"
+                      >
+                        <ChevronDown
+                          className={`h-4 w-4 transition-transform duration-200 ${
+                            profileOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {renderProfileMenu()}
+                  </div>
+                </>
               )}
             </div>
           </nav>
@@ -616,7 +671,9 @@ export default function GreenBasketNavbar({
                     key={item.href}
                     href={item.href}
                     className={`rounded-xl px-3.5 py-2.5 text-sm font-semibold ${
-                      isActive(item.href) ? 'bg-[#de5b2d] text-[#FFFDF5]' : 'text-[#2a3518] hover:bg-[#eef3e2]'
+                      isActive(item.href)
+                        ? 'bg-[#de5b2d] text-[#FFFDF5]'
+                        : 'text-[#2a3518] hover:bg-[#eef3e2]'
                     }`}
                   >
                     {item.label}
@@ -645,7 +702,7 @@ export default function GreenBasketNavbar({
                     <button
                       type="button"
                       onClick={handleLogoutClick}
-                      className="mt-1 w-full rounded-xl px-3.5 py-2 text-left text-sm font-semibold text-[#9b2c2c] hover:bg-[#fef2f2]"
+                      className="mt-1 w-full cursor-pointer rounded-xl px-3.5 py-2 text-left text-sm font-semibold text-[#9b2c2c] hover:bg-[#fef2f2]"
                     >
                       Logout
                     </button>
