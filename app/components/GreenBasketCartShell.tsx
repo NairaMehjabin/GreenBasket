@@ -5,9 +5,9 @@ import { ShoppingBag } from 'lucide-react';
 import { motion } from 'framer-motion';
 import Cart, { type CartItem } from './Cart';
 
-const CART_STORAGE_KEY = 'greenbasket_cart_items';
-const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
-const CART_OPEN_EVENT = 'greenbasket-cart-open';
+export const CART_STORAGE_KEY = 'greenbasket_cart_items';
+export const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
+export const CART_OPEN_EVENT = 'greenbasket-cart-open';
 
 function readStoredCart(): CartItem[] {
   if (typeof window === 'undefined') return [];
@@ -51,38 +51,42 @@ export default function GreenBasketCartShell() {
     };
   }, [syncCart]);
 
-  const persistCart = useCallback((next: CartItem[]) => {
-    setItems(next);
-    try {
-      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
-      window.dispatchEvent(new Event(CART_UPDATED_EVENT));
-    } catch {
-      // Ignore storage quota errors
-    }
+  const commitCart = useCallback((updater: (prev: CartItem[]) => CartItem[]) => {
+    setItems((prev) => {
+      const next = updater(prev);
+      try {
+        window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
+        window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
   }, []);
 
   const handleUpdateQuantity = useCallback(
     (id: string, delta: number) => {
-      const next = items
-        .map((item) =>
-          item._id === id ? { ...item, qty: Math.max(0, item.qty + delta) } : item
-        )
-        .filter((item) => item.qty > 0);
-      persistCart(next);
+      commitCart((prev) =>
+        prev
+          .map((item) =>
+            item._id === id ? { ...item, qty: Math.max(0, item.qty + delta) } : item
+          )
+          .filter((item) => item.qty > 0)
+      );
     },
-    [items, persistCart]
+    [commitCart]
   );
 
   const handleRemove = useCallback(
     (id: string) => {
-      persistCart(items.filter((item) => item._id !== id));
+      commitCart((prev) => prev.filter((item) => item._id !== id));
     },
-    [items, persistCart]
+    [commitCart]
   );
 
   const handleClearCart = useCallback(() => {
-    persistCart([]);
-  }, [persistCart]);
+    commitCart(() => []);
+  }, [commitCart]);
 
   const total = useMemo(
     () => items.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -98,7 +102,6 @@ export default function GreenBasketCartShell() {
 
   return (
     <>
-      {/* Responsive Bottom-Right Floating Cart Trigger */}
       <motion.button
         type="button"
         onClick={() => setIsOpen(true)}

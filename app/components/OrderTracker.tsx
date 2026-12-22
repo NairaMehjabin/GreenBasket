@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
+import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -22,22 +21,16 @@ const TILE_URLS = [
   'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
 ];
 
-function MapController({ route }: { route: LatLngTuple[] }) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (route && route.length >= 2) {
-      const bounds = L.latLngBounds(route);
-      map.fitBounds(bounds, {
-        padding: [40, 40],
-        maxZoom: 16,
-        animate: true,
-        duration: 1.5,
-      });
-    }
-  }, [route, map]);
-
-  return null;
+function isValidCoord(coord: unknown): coord is LatLngTuple {
+  return (
+    Array.isArray(coord) &&
+    coord.length === 2 &&
+    typeof coord[0] === 'number' &&
+    typeof coord[1] === 'number' &&
+    Number.isFinite(coord[0]) &&
+    Number.isFinite(coord[1]) &&
+    !(coord[0] === 0 && coord[1] === 0)
+  );
 }
 
 export default function OrderTracker({
@@ -47,72 +40,199 @@ export default function OrderTracker({
   onProgressComplete,
   initialProgress = 0,
 }: OrderTrackerProps) {
-  const [route, setRoute] = useState<LatLngTuple[]>([]);
-  const [progress, setProgress] = useState(initialProgress);
-  const [mounted, setMounted] = useState(false);
-  const [error, setError] = useState(false);
-  const [tileIndex, setTileIndex] = useState(0);
+  const safeOrigin: LatLngTuple = isValidCoord(origin) ? origin : DEFAULT_ORIGIN;
+  const safeDestination: LatLngTuple = isValidCoord(destination) ? destination : safeOrigin;
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const tileIndexRef = useRef(0);
+  const shopMarkerRef = useRef<L.Marker | null>(null);
+  const destMarkerRef = useRef<L.Marker | null>(null);
+  const riderMarkerRef = useRef<L.Marker | null>(null);
+  const doneLineRef = useRef<L.Polyline | null>(null);
+  const todoLineRef = useRef<L.Polyline | null>(null);
+  const hasFittedBoundsRef = useRef(false);
+  const completedRef = useRef(false);
+  const onCompleteRef = useRef(onProgressComplete);
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    onCompleteRef.current = onProgressComplete;
+  }, [onProgressComplete]);
+
+  const [route, setRoute] = useState<LatLngTuple[]>([]);
+  const [progress, setProgress] = useState<number>(
+    Math.max(0, Math.min(100, Number(initialProgress) || 0))
+  );
+  const [error, setError] = useState(false);
+
+  // Sync initialProgress only when the order/initial value changes meaningfully
+  useEffect(() => {
+    const clamped = Math.max(0, Math.min(100, Number(initialProgress) || 0));
+    setProgress((prev) => (clamped > prev ? clamped : prev));
+  }, [initialProgress]);
 
   const fetchRoute = useCallback(async () => {
-    if (!destination || (destination[0] === 0 && destination[1] === 0)) return;
+    if (safeDestination[0] === safeOrigin[0] && safeDestination[1] === safeOrigin[1]) {
+      setRoute([safeOrigin]);
+      return;
+    }
 
     try {
       setError(false);
-      const url = `https://router.project-osrm.org/route/v1/driving/${origin[1]},${origin[0]};${destination[1]},${destination[0]}?overview=full&geometries=geojson`;
-
+      const url = `https://router.project-osrm.org/route/v1/driving/${safeOrigin[1]},${safeOrigin[0]};${safeDestination[1]},${safeDestination[0]}?overview=full&geometries=geojson`;
       const res = await fetch(url);
       const json = await res.json();
 
-      if (json.code === 'Ok' && json.routes?.[0]?.geometry?.coordinates) {
-        const coords = json.routes[0].geometry.coordinates.map(
+      if (json?.code === 'Ok' && json?.routes?.[0]?.geometry?.coordinates?.length) {
+        const coords: LatLngTuple[] = json.routes[0].geometry.coordinates.map(
           (c: number[]) => [c[1], c[0]] as LatLngTuple
         );
-        if (coords.length > 0) coords[coords.length - 1] = destination;
+        coords[coords.length - 1] = safeDestination;
         setRoute(coords);
       } else {
         throw new Error('Pathing failed');
       }
     } catch {
       setError(true);
-      setRoute([origin, destination]);
+      setRoute([safeOrigin, safeDestination]);
     }
-  }, [destination, origin]);
+  }, [safeOrigin, safeDestination]);
 
   useEffect(() => {
-    if (mounted) fetchRoute();
-  }, [fetchRoute, mounted]);
+    hasFittedBoundsRef.current = false;
+    void fetchRoute();
+  }, [fetchRoute]);
 
+  // Initialize Leaflet map once per mount and tear down cleanly
+  useEffect(() => {
+    const container = mapContainerRef.current;
+    if (!container) return;
+
+    const leafEl = container as HTMLDivElement & { _leaflet_id?: number };
+    if (leafEl._leaflet_id) {
+      delete leafEl._leaflet_id;
+    }
+
+    const map = L.map(container, {
+      center: safeOrigin,
+      zoom: 13,
+      zoomControl: false,
+      attributionControl: false,
+    });
+
+    const tileLayer = L.tileLayer(TILE_URLS[0], { maxZoom: 19 });
+    tileLayer.on('tileerror', () => {
+      const nextIdx = tileIndexRef.current + 1;
+      if (nextIdx < TILE_URLS.length) {
+        tileIndexRef.current = nextIdx;
+        tileLayer.setUrl(TILE_URLS[nextIdx]);
+      }
+    });
+    tileLayer.addTo(map);
+
+    const shopIcon = L.divIcon({
+      html: `<div style="font-size: 20px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🏪</div>`,
+      className: 'bg-transparent',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    });
+
+    const destIcon = L.divIcon({
+      html: `<div style="font-size: 20px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🏠</div>`,
+      className: 'bg-transparent',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    });
+
+    const riderIcon = L.divIcon({
+      html: `<div class="relative flex items-center justify-center"><div class="absolute inset-0 animate-ping rounded-full bg-[#556B2F]/35 scale-125"></div><div style="font-size: 24px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🛵</div></div>`,
+      className: 'bg-transparent',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    });
+
+    const shopMarker = L.marker(safeOrigin, { icon: shopIcon }).addTo(map);
+    const destMarker = L.marker(safeDestination, { icon: destIcon }).addTo(map);
+    const riderMarker = L.marker(safeOrigin, { icon: riderIcon }).addTo(map);
+
+    const doneLine = L.polyline([], {
+      color: '#556B2F',
+      weight: 4,
+      lineCap: 'round',
+      opacity: 0.92,
+    }).addTo(map);
+
+    const todoLine = L.polyline([], {
+      color: '#de5b2d',
+      weight: 3,
+      dashArray: '6, 8',
+      opacity: 0.55,
+    }).addTo(map);
+
+    mapRef.current = map;
+    tileLayerRef.current = tileLayer;
+    shopMarkerRef.current = shopMarker;
+    destMarkerRef.current = destMarker;
+    riderMarkerRef.current = riderMarker;
+    doneLineRef.current = doneLine;
+    todoLineRef.current = todoLine;
+
+    // Ensure proper sizing inside flex/grid panels
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 50);
+
+    return () => {
+      window.clearTimeout(timer);
+      map.remove();
+      mapRef.current = null;
+      tileLayerRef.current = null;
+      shopMarkerRef.current = null;
+      destMarkerRef.current = null;
+      riderMarkerRef.current = null;
+      doneLineRef.current = null;
+      todoLineRef.current = null;
+      if (leafEl._leaflet_id) {
+        delete leafEl._leaflet_id;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Advance delivery progress smoothly
   useEffect(() => {
     if (progress >= 100) {
-      onProgressComplete?.();
+      if (!completedRef.current) {
+        completedRef.current = true;
+        onCompleteRef.current?.();
+      }
       return;
     }
     if (route.length === 0) return;
 
-    const interval = setInterval(() => {
+    const interval = window.setInterval(() => {
       setProgress((prev) => {
         const next = prev + 0.25;
         return next >= 100 ? 100 : next;
       });
     }, 150);
 
-    return () => clearInterval(interval);
-  }, [route, progress, onProgressComplete]);
+    return () => window.clearInterval(interval);
+  }, [route.length, progress]);
 
   const currentPos = useMemo((): LatLngTuple => {
-    if (route.length === 0) return origin;
-    if (progress >= 100) return destination;
+    if (route.length === 0) return safeOrigin;
+    if (progress >= 100) return safeDestination;
 
     const totalSegments = route.length - 1;
+    if (totalSegments <= 0) return safeDestination;
+
     const decimalIndex = (progress / 100) * totalSegments;
     const index = Math.floor(decimalIndex);
     const fraction = decimalIndex - index;
 
-    if (index >= totalSegments) return destination;
+    if (index >= totalSegments) return safeDestination;
 
     const start = route[index];
     const end = route[index + 1];
@@ -121,75 +241,41 @@ export default function OrderTracker({
       start[0] + (end[0] - start[0]) * fraction,
       start[1] + (end[1] - start[1]) * fraction,
     ];
-  }, [route, progress, destination, origin]);
+  }, [route, progress, safeDestination, safeOrigin]);
 
-  const icons = useMemo(() => {
-    if (!mounted || typeof window === 'undefined') return null;
-    return {
-      rider: L.divIcon({
-        html: `<div class="relative flex items-center justify-center"><div class="absolute inset-0 animate-ping rounded-full bg-[#556B2F]/35 scale-125"></div><div style="font-size: 24px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🛵</div></div>`,
-        className: 'bg-transparent',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-      }),
-      shop: L.divIcon({
-        html: `<div style="font-size: 20px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🏪</div>`,
-        className: 'bg-transparent',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-      }),
-      destination: L.divIcon({
-        html: `<div style="font-size: 20px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🏠</div>`,
-        className: 'bg-transparent',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-      }),
-    };
-  }, [mounted]);
+  // Update markers, polylines, and bounds imperatively
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
 
-  if (!mounted || !icons) return null;
+    shopMarkerRef.current?.setLatLng(safeOrigin);
+    destMarkerRef.current?.setLatLng(safeDestination);
+    riderMarkerRef.current?.setLatLng(currentPos);
 
-  const currentRouteIndex = Math.floor(((route.length - 1) * progress) / 100);
-  const activeTileUrl = TILE_URLS[tileIndex] || TILE_URLS[0];
+    if (route.length >= 2) {
+      const idx = Math.max(
+        0,
+        Math.min(route.length - 1, Math.floor(((route.length - 1) * progress) / 100))
+      );
+      doneLineRef.current?.setLatLngs(route.slice(0, idx + 1));
+      todoLineRef.current?.setLatLngs(route.slice(idx));
+
+      if (!hasFittedBoundsRef.current) {
+        hasFittedBoundsRef.current = true;
+        const bounds = L.latLngBounds(route);
+        map.fitBounds(bounds, {
+          padding: [40, 40],
+          maxZoom: 16,
+          animate: false,
+        });
+      }
+    }
+  }, [route, progress, currentPos, safeOrigin, safeDestination]);
 
   return (
     <div className="w-full space-y-3 font-sans">
-      <div className="relative z-0 h-[220px] w-full overflow-hidden rounded-2xl border-2 border-[#394d22]/30 shadow-sm">
-        <MapContainer
-          center={origin}
-          zoom={13}
-          zoomControl={false}
-          attributionControl={false}
-          style={{ height: '100%', width: '100%', background: '#eef3e2' }}
-        >
-          <TileLayer
-            key={activeTileUrl}
-            url={activeTileUrl}
-            eventHandlers={{
-              tileerror: () => {
-                setTileIndex((prev) => (prev + 1 < TILE_URLS.length ? prev + 1 : prev));
-              },
-            }}
-          />
-
-          {route.length > 0 && (
-            <>
-              <MapController route={route} />
-              <Polyline
-                positions={route.slice(0, currentRouteIndex + 1)}
-                pathOptions={{ color: '#556B2F', weight: 4, lineCap: 'round', opacity: 0.92 }}
-              />
-              <Polyline
-                positions={route.slice(currentRouteIndex)}
-                pathOptions={{ color: '#de5b2d', weight: 3, dashArray: '6, 8', opacity: 0.55 }}
-              />
-            </>
-          )}
-
-          <Marker position={origin} icon={icons.shop} />
-          <Marker position={destination} icon={icons.destination} />
-          <Marker position={currentPos} icon={icons.rider} />
-        </MapContainer>
+      <div className="relative z-0 h-[220px] w-full overflow-hidden rounded-2xl border-2 border-[#394d22]/30 bg-[#eef3e2] shadow-sm">
+        <div ref={mapContainerRef} className="h-full w-full" />
 
         <div className="absolute top-3 left-3 z-[1000]">
           <div className="flex items-center gap-1.5 rounded-xl border border-[#394d22]/25 bg-[#FFFDF5]/95 px-2.5 py-1 shadow-sm backdrop-blur-md">

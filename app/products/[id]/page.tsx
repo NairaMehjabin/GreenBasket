@@ -21,7 +21,20 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-const CART_UPDATED_EVENT = 'greenbasket:cart-updated';
+const CART_STORAGE_KEY = 'greenbasket_cart_items';
+const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
+const CART_OPEN_EVENT = 'greenbasket-cart-open';
+
+interface StoredCartItem {
+  _id: string;
+  productId: string;
+  name: string;
+  storeName?: string;
+  unit?: string;
+  price: number;
+  image: string;
+  qty: number;
+}
 
 const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
 const OFF_WHITE = '#FFFDF5';
@@ -39,14 +52,12 @@ interface TileConfig {
 
 const GROCERY_TILE_CONFIGS: TileConfig[] = [
   {
-    // Strawberry milk: smaller & a bit further left
     src: '/assets/strawberry-milk.png',
     width: 215,
     tiltDeg: -8.5,
     getPosition: () => ({ x: 12, y: 156 }),
   },
   {
-    // Cherry: smaller, cleared from hanging nav, tucked above the title area
     src: '/assets/cherry.png',
     width: 195,
     tiltDeg: 6.5,
@@ -56,14 +67,12 @@ const GROCERY_TILE_CONFIGS: TileConfig[] = [
     }),
   },
   {
-    // Spinach: keep where it was
     src: '/assets/spinach.png',
     width: 300,
     tiltDeg: -4.5,
     getPosition: (_w, h, _tw, th) => ({ x: 48, y: Math.max(148, h - th - 48) }),
   },
   {
-    // Pear: keep where it was
     src: '/assets/pear.png',
     width: 300,
     tiltDeg: 7.5,
@@ -505,6 +514,23 @@ function ProductDetailContent({ params }: PageProps) {
       setAddingToCart(true);
       setBurstKey((k) => k + 1);
       const qty = 1;
+      const effectivePrice =
+        typeof product.discountPrice === 'number' &&
+        product.discountPrice > 0 &&
+        product.discountPrice < product.price
+          ? product.discountPrice
+          : product.price;
+
+      const cartItem: StoredCartItem = {
+        _id: product._id,
+        productId: product._id,
+        name: product.name,
+        storeName: product.storeName,
+        unit: product.unit,
+        price: effectivePrice,
+        image: product.imageUrl || '/assets/spinach.png',
+        qty,
+      };
 
       if (apiBase) {
         const headers: HeadersInit = {
@@ -516,7 +542,7 @@ function ProductDetailContent({ params }: PageProps) {
           method: 'POST',
           credentials: 'include',
           headers,
-          body: JSON.stringify({ productId: product._id, quantity: qty }),
+          body: JSON.stringify({ productId: product._id, quantity: qty, item: cartItem }),
         });
 
         if (res.status === 401) {
@@ -530,16 +556,26 @@ function ProductDetailContent({ params }: PageProps) {
         }
       }
 
-      const raw = window.localStorage.getItem('greenbasket_cart');
-      const existing: Array<{ productId: string; quantity: number }> = raw ? JSON.parse(raw) : [];
-      const idx = existing.findIndex((item) => item.productId === product._id);
+      const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      const existing: StoredCartItem[] = Array.isArray(parsed) ? parsed : [];
+      const idx = existing.findIndex(
+        (item) => (item._id || item.productId) === product._id
+      );
+
       if (idx > -1) {
-        existing[idx].quantity = Math.min(product.stock, existing[idx].quantity + qty);
+        existing[idx] = {
+          ...existing[idx],
+          ...cartItem,
+          qty: Math.min(product.stock, (existing[idx].qty || 1) + qty),
+        };
       } else {
-        existing.push({ productId: product._id, quantity: qty });
+        existing.push(cartItem);
       }
-      window.localStorage.setItem('greenbasket_cart', JSON.stringify(existing));
-      window.dispatchEvent(new CustomEvent(CART_UPDATED_EVENT, { detail: existing }));
+
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(existing));
+      window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+      window.dispatchEvent(new Event(CART_OPEN_EVENT));
 
       toast.success(`Added ${product.name} to cart.`);
     } catch (err) {

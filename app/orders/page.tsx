@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import RiderChat from '../components/RiderChat';
-import { authClient } from '../../lib/authClient.ts';
+import { authClient } from '../../lib/authClient';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
@@ -157,6 +157,10 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
       : 'border-[#de5b2d]/30 bg-[#FFFDF5] text-[#de5b2d]';
 
   const orderKey = order._id || order.orderId;
+  const destination: [number, number] =
+    Array.isArray(order.destination) && order.destination.length === 2
+      ? [Number(order.destination[0]), Number(order.destination[1])]
+      : [24.3636, 88.6084];
 
   return (
     <motion.div
@@ -168,7 +172,6 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
     >
       <div className="overflow-hidden rounded-3xl border-2 border-[#394d22]/25 bg-[#FFFDF5] shadow-[4px_4px_0px_0px_#394d22] transition-all hover:border-[#394d22]">
         <div className="p-6">
-          {/* Order Top Bar */}
           <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="mb-1 flex items-center gap-2">
@@ -234,7 +237,6 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
             </div>
           </div>
 
-          {/* Order Items */}
           <div className="mb-4 space-y-2 rounded-2xl border border-[#394d22]/15 bg-[#eef3e2] p-4">
             {order.items?.map((item, i) => (
               <div
@@ -251,28 +253,23 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
             ))}
           </div>
 
-          {/* Live Tracker & Rider Chat */}
-          <AnimatePresence>
-            {isActiveMap && !statusInfo.isCancelled && (
-              <motion.div
-                key={`map-container-${order.orderId}`}
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="mb-4 space-y-3 overflow-hidden rounded-2xl"
-              >
-                <OrderTracker
-                  address={order.address}
-                  origin={order.origin}
-                  destination={order.destination || [24.3636, 88.6084]}
-                  initialProgress={statusInfo.progress}
-                />
-                <RiderChat orderContext={chatContext} />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {/* Render outside height-animated wrappers so Leaflet never collides during exit */}
+          {isActiveMap && !statusInfo.isCancelled && (
+            <div
+              key={`tracker-panel-${orderKey}`}
+              className="mb-4 space-y-3 overflow-hidden rounded-2xl"
+            >
+              <OrderTracker
+                key={`tracker-map-${orderKey}`}
+                address={order.address}
+                origin={order.origin}
+                destination={destination}
+                initialProgress={statusInfo.progress}
+              />
+              <RiderChat orderContext={chatContext} />
+            </div>
+          )}
 
-          {/* Delivery Address & Total */}
           <div className="mt-5 flex items-end justify-between gap-3 pt-2">
             <div className="flex max-w-[62%] items-center gap-2 rounded-xl border border-[#394d22]/15 bg-[#eef3e2] px-3 py-1.5">
               <MapPin size={12} className="shrink-0 text-[#de5b2d]" />
@@ -412,15 +409,6 @@ export default function OrderHistoryPage() {
         });
         normalized.sort((a, b) => b.timestamp - a.timestamp);
         setHistory(normalized);
-
-        const firstTrackable = normalized.find(
-          (o) => (o.orderStatus || o.status || '').toLowerCase() !== 'cancelled'
-        );
-        if (firstTrackable?.orderId) {
-          setActiveMaps((prev) =>
-            Object.keys(prev).length === 0 ? { [firstTrackable.orderId]: true } : prev
-          );
-        }
       } else {
         setHistory([]);
       }
