@@ -21,10 +21,14 @@ import dynamic from 'next/dynamic';
 import { authClient } from '@/lib/authClient';
 import type { NavbarUser } from './GreenBasketNavbar';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(
+  /\/+$/,
+  ''
+);
 const CART_STORAGE_KEY = 'greenbasket_cart_items';
 const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
 const ORDER_PLACED_EVENT = 'greenbasket_order_placed';
+const DELIVERY_FEE = 2.5;
 
 export interface OrderTrackerProps {
   address: string;
@@ -123,7 +127,7 @@ function FloatingMemo({
             TOTAL
           </span>
           <span className="text-xs font-black text-[#de5b2d]">
-            ৳{(total + 2.5).toFixed(2)}
+            ৳{(total + DELIVERY_FEE).toFixed(2)}
           </span>
         </div>
       </div>
@@ -274,10 +278,10 @@ export default function Cart({
   const [address, setAddress] = useState('');
   const [coords, setCoords] = useState<[number, number] | null>(null);
   const [mounted, setMounted] = useState(false);
-  const [tempQty, setTempQty] = useState<{ [key: string]: string }>({});
+  const [tempQty, setTempQty] = useState<Record<string, string>>({});
   const [isErrorShake, setIsErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'sslcommerz'>('cod');
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'stripe'>('cod');
 
   useEffect(() => {
     setMounted(true);
@@ -335,6 +339,20 @@ export default function Cart({
     }
   };
 
+  const clearCartState = () => {
+    onClearCart();
+    try {
+      window.localStorage.removeItem(CART_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setTempQty({});
+    setAddress('');
+    setCoords(null);
+    onClose();
+    window.dispatchEvent(new Event(CART_UPDATED_EVENT));
+  };
+
   const handleCheckout = async () => {
     if (!coords || !address || items.length === 0) {
       setIsErrorShake(true);
@@ -348,7 +366,6 @@ export default function Cart({
     }
 
     setIsSubmitting(true);
-    const deliveryFee = 2.5;
 
     try {
       const formattedItems = items.map((item) => ({
@@ -367,8 +384,8 @@ export default function Cart({
         userName: activeUserName,
         items: formattedItems,
         subtotal: total,
-        deliveryFee,
-        total: total + deliveryFee,
+        deliveryFee: DELIVERY_FEE,
+        total: total + DELIVERY_FEE,
         paymentMethod,
         address,
         destination: coords,
@@ -383,23 +400,34 @@ export default function Cart({
 
       const data = await response.json();
 
-      if (response.ok && data.success) {
-        onClearCart();
-        try {
-          window.localStorage.removeItem(CART_STORAGE_KEY);
-        } catch {
-          // Ignore storage quota errors
-        }
-        setTempQty({});
-        setAddress('');
-        setCoords(null);
-        onClose();
-        window.dispatchEvent(new Event(CART_UPDATED_EVENT));
-        window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
-        alert('Order received! GreenBasket is preparing your fresh crate.');
-      } else {
-        alert(data.message || 'Failed to place order.');
+      if (!response.ok || !data?.success || !data?.order?.orderId) {
+        alert(data?.message || 'Failed to place order.');
+        return;
       }
+
+      if (paymentMethod === 'stripe') {
+        const checkoutRes = await fetch(`${API_BASE_URL}/api/transactions/stripe/checkout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ orderId: data.order.orderId }),
+        });
+        const checkoutData = await checkoutRes.json().catch(() => null);
+
+        if (!checkoutRes.ok || !checkoutData?.checkoutUrl) {
+          alert(checkoutData?.message || 'Order created, but Stripe checkout could not start.');
+          window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
+          return;
+        }
+
+        clearCartState();
+        window.location.href = checkoutData.checkoutUrl;
+        return;
+      }
+
+      clearCartState();
+      window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
+      alert('Order received! Cash on Delivery will be collected upon delivery.');
     } catch (err) {
       console.error('Checkout error:', err);
       alert('Could not reach the GreenBasket server.');
@@ -410,7 +438,7 @@ export default function Cart({
 
   if (!mounted) return null;
 
-  const deliveryFee = items.length > 0 ? 2.5 : 0;
+  const deliveryFee = items.length > 0 ? DELIVERY_FEE : 0;
 
   return (
     <>
@@ -436,7 +464,6 @@ export default function Cart({
               transition={{ type: 'spring', damping: 28, stiffness: 280 }}
               className="fixed top-0 right-0 z-[9999] flex h-full w-full max-w-[420px] flex-col border-l-[3.5px] border-[#394d22] bg-[#eef3e2] font-serif text-[#2b2a16] shadow-[-10px_0_30px_rgba(57,77,34,0.2)]"
             >
-              {/* Header */}
               <div className="flex items-center justify-between border-b-[3px] border-[#394d22] bg-[#eef3e2] p-6">
                 <div className="flex items-center gap-2">
                   <ShoppingBag size={22} className="text-[#de5b2d]" />
@@ -465,7 +492,6 @@ export default function Cart({
                 </div>
               </div>
 
-              {/* Items + Optional Rider Tracker */}
               <div className="scrollbar-hide flex-grow space-y-4 overflow-y-auto bg-[#eef3e2] p-6">
                 {activeDelivery && (
                   <div className="space-y-2 rounded-2xl border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-3.5 shadow-[4px_4px_0px_0px_#556B2F]">
@@ -582,7 +608,6 @@ export default function Cart({
                 )}
               </div>
 
-              {/* Drawer Footer / Checkout */}
               {items.length > 0 && (
                 <div className="space-y-4 border-t-[3px] border-[#394d22] bg-[#eef3e2] p-6 shadow-[0_-6px_20px_rgba(57,77,34,0.08)]">
                   <LocationSearch
@@ -606,14 +631,14 @@ export default function Cart({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPaymentMethod('sslcommerz')}
+                      onClick={() => setPaymentMethod('stripe')}
                       className={`flex-1 rounded-full border-2 border-[#394d22] py-1.5 transition ${
-                        paymentMethod === 'sslcommerz'
+                        paymentMethod === 'stripe'
                           ? 'bg-[#556B2F] text-[#FFFDF5]'
                           : 'bg-[#FFFDF5] text-[#394d22]'
                       }`}
                     >
-                      SSLCommerz
+                      Stripe Card
                     </button>
                   </div>
 
@@ -636,7 +661,7 @@ export default function Cart({
                         </span>
                       </div>
                       <span className="font-mono text-[9px] font-bold tracking-tight text-[#556B2F] uppercase">
-                        {paymentMethod === 'cod' ? 'Cash on Delivery' : 'SSLCommerz'}
+                        {paymentMethod === 'cod' ? 'COD (On Delivery)' : 'Stripe Checkout'}
                       </span>
                     </div>
                   </div>
@@ -660,9 +685,13 @@ export default function Cart({
                       <AlertTriangle size={16} />
                     )}
                     {isSubmitting
-                      ? 'Placing Order...'
+                      ? paymentMethod === 'stripe'
+                        ? 'Redirecting to Stripe...'
+                        : 'Placing Order...'
                       : coords && address
-                        ? 'Place GreenBasket Order'
+                        ? paymentMethod === 'stripe'
+                          ? 'Pay with Stripe'
+                          : 'Place GreenBasket Order'
                         : 'Select Address First'}
                   </motion.button>
                 </div>

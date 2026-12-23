@@ -61,7 +61,7 @@ interface Order {
   subtotal: number;
   deliveryFee: number;
   total: number;
-  paymentMethod?: 'cod' | 'sslcommerz';
+  paymentMethod?: 'cod' | 'stripe' | 'sslcommerz';
   paymentStatus?: 'unpaid' | 'paid' | 'failed' | 'cancelled' | 'refunded';
   orderStatus?: string;
   status?: string;
@@ -312,6 +312,7 @@ export default function OrderHistoryPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [now, setNow] = useState<number>(0);
   const completedOrdersRef = useRef<Set<string>>(new Set());
+  const verifiedReturnRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -441,6 +442,40 @@ export default function OrderHistoryPage() {
       window.removeEventListener('chirp_order_placed', onOrderPlaced);
     };
   }, [fetchOrders]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeUser) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const returnedOrderId = params.get('orderId');
+
+    if (!paymentState || !returnedOrderId) return;
+    const dedupeKey = `${paymentState}:${returnedOrderId}`;
+    if (verifiedReturnRef.current === dedupeKey) return;
+    verifiedReturnRef.current = dedupeKey;
+
+    if (paymentState === 'cancelled') {
+      toast.error(`Stripe checkout cancelled for ${returnedOrderId}.`);
+      router.replace('/orders');
+      return;
+    }
+
+    if (paymentState === 'success') {
+      fetch(
+        `${API_BASE_URL}/api/transactions/stripe/verify?orderId=${encodeURIComponent(returnedOrderId)}`,
+        { credentials: 'include', cache: 'no-store' }
+      )
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.status === 'paid') {
+            toast.success(`Payment confirmed for ${returnedOrderId}.`);
+          }
+          fetchOrders();
+        })
+        .catch(() => fetchOrders())
+        .finally(() => router.replace('/orders'));
+    }
+  }, [activeUser, fetchOrders, router]);
 
   const handleDeliveryComplete = useCallback(async (order: Order) => {
     const key = order._id || order.orderId;
