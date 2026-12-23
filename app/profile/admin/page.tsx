@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import {
@@ -88,6 +88,18 @@ function extractPhotoUrl(user?: Partial<ProfileUser> | null): string {
   return raw.trim();
 }
 
+function isSafePhotoUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith("data:image/")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 async function bakeFramedImageToDataUrl(
   src: string,
   framing: ImageFraming,
@@ -131,13 +143,29 @@ async function bakeFramedImageToDataUrl(
   });
 }
 
-export default function RoleProfilePage({
+function ProfileLoadingFallback() {
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#FFFDF5] px-4 text-[#2b2a16]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border-[2.5px] border-[#394d22] bg-[#eef3e2] shadow-[4px_4px_0px_0px_#394d22]">
+        <Sparkles className="h-6 w-6 animate-pulse text-[#556B2F]" />
+      </div>
+      <p className="font-mono text-xs font-bold tracking-[0.2em] text-[#556B2F] uppercase">
+        Loading Pantry Member Card…
+      </p>
+    </main>
+  );
+}
+
+function RoleProfilePageContent({
   expectedRole = "admin",
   dashboardHref,
   cardTitle,
   dashboardButtonLabel,
 }: RoleProfileCardProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const { isPending: sessionPending } = authClient.useSession();
 
   const [user, setUser] = useState<ProfileUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,6 +188,12 @@ export default function RoleProfilePage({
     origY: 0,
   });
 
+  const signInRedirectHref = useMemo(() => {
+    const qs = searchParams?.toString();
+    const target = `${pathname || "/profile"}${qs ? `?${qs}` : ""}`;
+    return `/sign-in?redirect=${encodeURIComponent(target)}`;
+  }, [pathname, searchParams]);
+
   const syncFormFromUser = useCallback((u: ProfileUser | null) => {
     setFormData({
       name: u?.name || "",
@@ -176,16 +210,37 @@ export default function RoleProfilePage({
           credentials: "include",
           cache: "no-store",
         });
-        if (!res.ok) {
-          if (active) router.replace("/sign-in");
+
+        if (res.status === 401 || res.status === 403) {
+          if (active) router.replace(signInRedirectHref);
           return;
         }
-        const data = await res.json();
+
+        if (!res.ok) {
+          if (active) {
+            setStatusBanner({
+              type: "error",
+              text: `Could not verify session (HTTP ${res.status}).`,
+            });
+          }
+          return;
+        }
+
+        const data = await res.json().catch(() => null);
         if (!active) return;
 
         const currentUser: ProfileUser | null = data?.user || null;
         if (!currentUser) {
-          router.replace("/sign-in");
+          router.replace(signInRedirectHref);
+          return;
+        }
+
+        if (currentUser.isActive === false) {
+          setStatusBanner({
+            type: "error",
+            text: "This account is deactivated. Contact an administrator.",
+          });
+          setUser(currentUser);
           return;
         }
 
@@ -207,7 +262,7 @@ export default function RoleProfilePage({
     return () => {
       active = false;
     };
-  }, [expectedRole, router, syncFormFromUser]);
+  }, [expectedRole, router, signInRedirectHref, syncFormFromUser]);
 
   const savedPhoto = extractPhotoUrl(user);
   const previewPhoto =
@@ -259,10 +314,21 @@ export default function RoleProfilePage({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !isFormChanged || updating) return;
+    if (!user || !isFormChanged || updating || user.isActive === false) return;
 
-    if (!formData.name.trim()) {
+    const trimmedName = formData.name.trim();
+    const trimmedPhoto = formData.photoUrl.trim();
+
+    if (!trimmedName) {
       setStatusBanner({ type: "error", text: "Please enter your name." });
+      return;
+    }
+
+    if (!isSafePhotoUrl(trimmedPhoto)) {
+      setStatusBanner({
+        type: "error",
+        text: "Photo URL must start with http://, https://, or a valid image.",
+      });
       return;
     }
 
@@ -270,7 +336,7 @@ export default function RoleProfilePage({
     setStatusBanner({ type: "loading", text: "Saving GreenBasket profile..." });
 
     try {
-      let nextPhoto = formData.photoUrl.trim();
+      let nextPhoto = trimmedPhoto;
       if (nextPhoto && isFramingAdjusted) {
         const baked = await bakeFramedImageToDataUrl(nextPhoto, framing);
         if (baked) nextPhoto = baked;
@@ -281,7 +347,7 @@ export default function RoleProfilePage({
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          name: formData.name.trim(),
+          name: trimmedName,
           photoUrl: nextPhoto,
         }),
       });
@@ -347,17 +413,8 @@ export default function RoleProfilePage({
         ? "Manager Dashboard"
         : "My Orders & Dashboard");
 
-  if (loading) {
-    return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#FFFDF5] px-4 text-[#2b2a16]">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border-[2.5px] border-[#394d22] bg-[#eef3e2] shadow-[4px_4px_0px_0px_#394d22]">
-          <Sparkles className="h-6 w-6 animate-pulse text-[#556B2F]" />
-        </div>
-        <p className="font-mono text-xs font-bold tracking-[0.2em] text-[#556B2F] uppercase">
-          Loading Pantry Member Card…
-        </p>
-      </main>
-    );
+  if (loading || (sessionPending && !user)) {
+    return <ProfileLoadingFallback />;
   }
 
   return (
@@ -466,6 +523,7 @@ export default function RoleProfilePage({
               <div className="flex w-full flex-col gap-2.5 pt-2">
                 <button
                   type="button"
+                  disabled={user?.isActive === false}
                   onClick={() => {
                     if (isEditing) {
                       syncFormFromUser(user);
@@ -474,7 +532,7 @@ export default function RoleProfilePage({
                       setIsEditing(true);
                     }
                   }}
-                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5] px-4 py-3 font-mono text-xs font-black tracking-wider text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
+                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5] px-4 py-3 font-mono text-xs font-black tracking-wider text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   {isEditing ? "Exit Edit Mode" : "Edit Profile"}
@@ -741,5 +799,13 @@ export default function RoleProfilePage({
         </div>
       </div>
     </main>
+  );
+}
+
+export default function RoleProfilePage(props: RoleProfileCardProps) {
+  return (
+    <Suspense fallback={<ProfileLoadingFallback />}>
+      <RoleProfilePageContent {...props} />
+    </Suspense>
   );
 }

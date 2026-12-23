@@ -17,6 +17,8 @@ import {
 import {
   LayoutDashboard,
   PackageCheck,
+  Receipt,
+  RotateCcw,
   UserCircle2,
   LogOut,
   Menu,
@@ -45,7 +47,7 @@ const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').re
   ''
 );
 
-type DashboardTab = 'overview' | 'orders';
+type DashboardTab = 'overview' | 'orders' | 'transactions' | 'refunds';
 type StatusFilter = 'all' | 'pending' | 'active' | 'delivered' | 'cancelled';
 
 interface OrderItem {
@@ -69,8 +71,11 @@ interface CustomerOrder {
   subtotal: number;
   deliveryFee: number;
   total: number;
-  paymentMethod?: 'cod' | 'sslcommerz';
+  paymentMethod?: 'cod' | 'stripe' | 'sslcommerz';
   paymentStatus?: 'unpaid' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+  approvalStatus?: 'pending' | 'approved' | 'disapproved';
+  rejectionReason?: string;
+  refundId?: string;
   transactionId?: string;
   orderStatus: string;
   riderName?: string;
@@ -78,6 +83,19 @@ interface CustomerOrder {
   address: string;
   createdAt?: string;
   timestamp?: number;
+}
+
+interface UserTransaction {
+  _id: string;
+  transactionId: string;
+  orderId: string;
+  storeName?: string;
+  paymentMethod: 'stripe' | 'cod';
+  amount: number;
+  currency?: string;
+  status: 'pending' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+  paidAt?: string;
+  createdAt?: string;
 }
 
 interface SessionProfile {
@@ -97,6 +115,9 @@ function normalizeOrderStatus(
   const raw = (order.orderStatus || 'pending').toLowerCase().trim();
   if (raw === 'delivered' || raw === 'completed') {
     return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
+  }
+  if (raw === 'disapproved') {
+    return { key: 'cancelled' as const, label: 'Disapproved', isTerminal: true };
   }
   if (raw === 'cancelled' || raw === 'canceled') {
     return { key: 'cancelled' as const, label: 'Cancelled', isTerminal: true };
@@ -120,9 +141,10 @@ function normalizeOrderStatus(
   }
 
   if (raw === 'pending') {
-    return { key: 'pending' as const, label: 'Pending', isTerminal: false };
+    return { key: 'pending' as const, label: 'Pending Approval', isTerminal: false };
   }
   const labels: Record<string, string> = {
+    approved: 'Approved',
     confirmed: 'Confirmed',
     preparing: 'Preparing',
     ready_for_delivery: 'Ready for Delivery',
@@ -169,7 +191,9 @@ export default function CustomerDashboardPage() {
   const [authChecked, setAuthChecked] = useState(false);
 
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [transactions, setTransactions] = useState<UserTransaction[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [loadingTxns, setLoadingTxns] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [now, setNow] = useState<number>(0);
@@ -235,46 +259,64 @@ export default function CustomerDashboardPage() {
     };
   }, [sessionData?.user]);
 
-  const fetchOrders = useCallback(async () => {
+  const fetchOrdersAndTransactions = useCallback(async () => {
     if (!authChecked && sessionPending) return;
     if (!profile) {
       setOrders([]);
+      setTransactions([]);
       setLoadingOrders(false);
+      setLoadingTxns(false);
       return;
     }
 
+    setLoadingOrders(true);
+    setLoadingTxns(true);
+
     try {
-      setLoadingOrders(true);
-      const res = await fetch(`${API_BASE}/api/orders/mine`, {
-        cache: 'no-store',
-        credentials: 'include',
-      });
-      if (res.status === 401) {
+      const [ordersRes, txnsRes] = await Promise.all([
+        fetch(`${API_BASE}/api/orders/mine`, { cache: 'no-store', credentials: 'include' }),
+        fetch(`${API_BASE}/api/transactions/mine`, { cache: 'no-store', credentials: 'include' }),
+      ]);
+
+      if (ordersRes.status === 401) {
         setOrders([]);
-        return;
+      } else {
+        const data = await ordersRes.json().catch(() => null);
+        setOrders(Array.isArray(data?.orders) ? data.orders : []);
       }
-      const data = await res.json().catch(() => null);
-      const list = Array.isArray(data?.orders) ? data.orders : [];
-      setOrders(list);
+
+      if (txnsRes.status === 401) {
+        setTransactions([]);
+      } else {
+        const txData = await txnsRes.json().catch(() => null);
+        setTransactions(Array.isArray(txData?.transactions) ? txData.transactions : []);
+      }
     } catch {
-      toast.error('Could not sync your order ledger.');
+      toast.error('Could not sync your order and transaction ledger.');
       setOrders([]);
+      setTransactions([]);
     } finally {
       setLoadingOrders(false);
+      setLoadingTxns(false);
     }
   }, [authChecked, profile, sessionPending]);
 
   useEffect(() => {
-    void fetchOrders();
+    void fetchOrdersAndTransactions();
 
-    const onSync = () => void fetchOrders();
+    const onSync = () => void fetchOrdersAndTransactions();
     window.addEventListener('greenbasket_order_placed', onSync);
     window.addEventListener('greenbasket_order_updated', onSync);
     return () => {
       window.removeEventListener('greenbasket_order_placed', onSync);
       window.removeEventListener('greenbasket_order_updated', onSync);
     };
-  }, [fetchOrders]);
+  }, [fetchOrdersAndTransactions]);
+
+  const refunds = useMemo(
+    () => transactions.filter((t) => t.status === 'refunded'),
+    [transactions]
+  );
 
   const stats = useMemo(() => {
     let pending = 0;
@@ -295,6 +337,8 @@ export default function CustomerDashboardPage() {
       }
     }
 
+    const refundedAmount = refunds.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+
     return {
       total: orders.length,
       pending,
@@ -302,16 +346,17 @@ export default function CustomerDashboardPage() {
       delivered,
       cancelled,
       spent,
+      refundedAmount,
       finished: delivered + cancelled,
     };
-  }, [orders, now]);
+  }, [orders, refunds, now]);
 
   const chartData = useMemo(
     () => [
       { name: 'Pending', value: stats.pending },
-      { name: 'In Transit', value: stats.active },
+      { name: 'Approved/Transit', value: stats.active },
       { name: 'Delivered', value: stats.delivered },
-      { name: 'Cancelled', value: stats.cancelled },
+      { name: 'Cancelled/Denied', value: stats.cancelled },
     ],
     [stats]
   );
@@ -356,7 +401,8 @@ export default function CustomerDashboardPage() {
       if (selectedOrder?._id === order._id) {
         setSelectedOrder({ ...order, orderStatus: 'cancelled', riderProgress: 0 });
       }
-      toast.success(`Order ${order.orderId} cancelled. You can now delete it.`);
+      toast.success(`Order ${order.orderId} cancelled.`);
+      void fetchOrdersAndTransactions();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Cancel failed.');
     } finally {
@@ -368,7 +414,7 @@ export default function CustomerDashboardPage() {
     if (!orderToDelete) return;
     const info = normalizeOrderStatus(orderToDelete, now);
     if (!info.isTerminal) {
-      toast.error('Only cancelled or delivered orders can be deleted.');
+      toast.error('Only cancelled, disapproved, or delivered orders can be deleted.');
       setOrderToDelete(null);
       return;
     }
@@ -415,9 +461,7 @@ export default function CustomerDashboardPage() {
         setSelectedOrder(null);
       }
       setConfirmClearAllOpen(false);
-      toast.success(
-        `Cleared ${data.deletedCount ?? 0} finished or cancelled orders. Active orders stayed.`
-      );
+      toast.success(`Cleared ${data.deletedCount ?? 0} finished orders.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Clear failed.');
     } finally {
@@ -425,7 +469,7 @@ export default function CustomerDashboardPage() {
     }
   };
 
-const handleLogout = async () => {
+  const handleLogout = async () => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' });
       await authClient.signOut();
@@ -450,7 +494,7 @@ const handleLogout = async () => {
           <ShoppingBag className="mx-auto mb-3 h-8 w-8 text-[#556B2F]" />
           <h1 className="text-xl font-black">Sign in for your basket hub</h1>
           <p className="mt-1.5 text-xs text-[#2b2a16]/70">
-            Your orders, recent deliveries, and account settings stay private to your session.
+            Your orders, transactions, refunds, and account settings stay private to your session.
           </p>
           <Link
             href="/sign-in?redirect=/dashboard/customer"
@@ -468,8 +512,7 @@ const handleLogout = async () => {
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
         <div
           style={{
-            backgroundImage:
-              'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
+            backgroundImage: 'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
             backgroundSize: '22px 22px',
           }}
           className="absolute inset-0"
@@ -561,7 +604,7 @@ const handleLogout = async () => {
                     <PackageCheck className="h-4 w-4" />
                     <span>My Orders</span>
                   </span>
-                  {stats.pending + stats.active > 0 && (
+                  {orders.length > 0 && (
                     <span
                       className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
                         tab === 'orders'
@@ -569,7 +612,65 @@ const handleLogout = async () => {
                           : 'bg-[#de5b2d]/15 text-[#de5b2d]'
                       }`}
                     >
-                      {stats.pending + stats.active}
+                      {orders.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('transactions');
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
+                    tab === 'transactions'
+                      ? 'bg-[#556B2F] text-[#FFFDF5]'
+                      : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Receipt className="h-4 w-4" />
+                    <span>Transactions</span>
+                  </span>
+                  {transactions.length > 0 && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                        tab === 'transactions'
+                          ? 'bg-[#FFFDF5] text-[#394d22]'
+                          : 'bg-[#eef3e2] text-[#394d22]'
+                      }`}
+                    >
+                      {transactions.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('refunds');
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
+                    tab === 'refunds'
+                      ? 'bg-[#556B2F] text-[#FFFDF5]'
+                      : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Refunds</span>
+                  </span>
+                  {refunds.length > 0 && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                        tab === 'refunds'
+                          ? 'bg-[#FFFDF5] text-[#394d22]'
+                          : 'bg-[#fef2f2] text-[#9b2c2c]'
+                      }`}
+                    >
+                      {refunds.length}
                     </span>
                   )}
                 </button>
@@ -584,13 +685,61 @@ const handleLogout = async () => {
                 </Link>
               </nav>
 
+              {/* Sidebar Recent Orders Quick List */}
+              <div className="mt-4 border-t border-dashed border-[#394d22]/20 pt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold tracking-wider text-[#394d22] uppercase">
+                    Recent Orders
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('orders');
+                      setSidebarOpen(false);
+                    }}
+                    className="cursor-pointer font-mono text-[10px] font-bold text-[#de5b2d] hover:underline"
+                  >
+                    View all
+                  </button>
+                </div>
+                {orders.length === 0 ? (
+                  <p className="text-[11px] text-[#2b2a16]/55">No orders yet.</p>
+                ) : (
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                    {orders.slice(0, 5).map((order) => {
+                      const info = normalizeOrderStatus(order, now);
+                      return (
+                        <button
+                          key={order._id || order.orderId}
+                          type="button"
+                          onClick={() => setSelectedOrder(order)}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-[#394d22]/10 bg-[#eef3e2]/55 px-2.5 py-2 text-left transition hover:border-[#556B2F]/40"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-mono text-[10px] font-bold text-[#2b2a16]">
+                              {order.orderId}
+                            </p>
+                            <p className="font-mono text-[9px] text-[#556B2F] uppercase">
+                              {info.label}
+                            </p>
+                          </div>
+                          <span className="font-mono text-[10px] font-black text-[#2b2a16]">
+                            ৳{order.total?.toLocaleString()}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="mt-4 space-y-1 border-t border-dashed border-[#394d22]/20 pt-4">
                 <Link
                   href="/orders"
                   className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#2b2a16]/80 transition hover:bg-[#eef3e2]"
                 >
                   <Compass className="h-3.5 w-3.5 text-[#556B2F]" />
-                  <span>My Orders</span>
+                  <span>Live Order Tracker</span>
                 </Link>
                 <Link
                   href="/shop"
@@ -626,17 +775,25 @@ const handleLogout = async () => {
                     <Sparkles className="h-3 w-3 text-[#de5b2d]" />
                     GreenBasket Customer
                   </span>
-                  <span className="font-mono text-[11px] text-[#2b2a16]/65">
-                    {displayName}
-                  </span>
+                  <span className="font-mono text-[11px] text-[#2b2a16]/65">{displayName}</span>
                 </div>
                 <h1 className="mt-2 text-3xl font-black tracking-tight text-[#2b2a16]">
-                  {tab === 'overview' ? 'Basket Overview' : 'My Orders'}
+                  {tab === 'overview'
+                    ? 'Basket Overview'
+                    : tab === 'orders'
+                      ? 'My Orders'
+                      : tab === 'transactions'
+                        ? 'My Transactions'
+                        : 'Refunds'}
                 </h1>
                 <p className="mt-0.5 text-xs text-[#2b2a16]/70">
                   {tab === 'overview'
-                    ? 'Live tally of your crates, delivery statuses, and recent stops.'
-                    : 'Cancel active orders, delete finished or cancelled receipts, and keep active deliveries safe.'}
+                    ? 'Orders stay pending until manager approval; disapproved Stripe payments are refunded.'
+                    : tab === 'orders'
+                      ? 'Track approval status, cancel pending orders, or delete finished receipts.'
+                      : tab === 'transactions'
+                        ? 'Every payment record tied to your GreenBasket account.'
+                        : 'Stripe refunds issued from disapproved or refunded orders.'}
                 </p>
               </div>
 
@@ -658,14 +815,12 @@ const handleLogout = async () => {
               </div>
             </div>
 
-            {tab === 'overview' ? (
+            {tab === 'overview' && (
               <div className="space-y-6">
                 <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
                     <div className="flex items-center justify-between text-[#556B2F]">
-                      <span className="font-mono text-[10px] font-bold uppercase">
-                        Total Orders
-                      </span>
+                      <span className="font-mono text-[10px] font-bold uppercase">Total Orders</span>
                       <Layers className="h-4 w-4" />
                     </div>
                     <p className="mt-2 text-3xl font-black">{stats.total}</p>
@@ -677,39 +832,33 @@ const handleLogout = async () => {
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#fef9ec]/85 p-5">
                     <div className="flex items-center justify-between text-[#92400e]">
                       <span className="font-mono text-[10px] font-bold uppercase">
-                        Pending
+                        Pending Approval
                       </span>
                       <Hourglass className="h-4 w-4" />
                     </div>
                     <p className="mt-2 text-3xl font-black text-[#92400e]">{stats.pending}</p>
                     <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">
-                      {stats.active} in transit
+                      {stats.active} approved / in transit
                     </p>
                   </div>
 
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#eef3e2]/85 p-5">
                     <div className="flex items-center justify-between text-[#394d22]">
-                      <span className="font-mono text-[10px] font-bold uppercase">
-                        Completed
-                      </span>
+                      <span className="font-mono text-[10px] font-bold uppercase">Completed</span>
                       <CheckCircle2 className="h-4 w-4" />
                     </div>
                     <p className="mt-2 text-3xl font-black text-[#394d22]">{stats.delivered}</p>
-                    <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">
-                      Delivered crates
-                    </p>
+                    <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">Delivered crates</p>
                   </div>
 
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#fef2f2]/80 p-5">
                     <div className="flex items-center justify-between text-[#9b2c2c]">
-                      <span className="font-mono text-[10px] font-bold uppercase">
-                        Cancelled
-                      </span>
-                      <XCircle className="h-4 w-4" />
+                      <span className="font-mono text-[10px] font-bold uppercase">Refunds</span>
+                      <RotateCcw className="h-4 w-4" />
                     </div>
-                    <p className="mt-2 text-3xl font-black text-[#9b2c2c]">{stats.cancelled}</p>
+                    <p className="mt-2 text-3xl font-black text-[#9b2c2c]">{refunds.length}</p>
                     <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">
-                      Stopped early
+                      ৳{stats.refundedAmount.toLocaleString()} refunded
                     </p>
                   </div>
                 </div>
@@ -838,7 +987,9 @@ const handleLogout = async () => {
                   </div>
                 </div>
               </div>
-            ) : (
+            )}
+
+            {tab === 'orders' && (
               <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="relative w-full md:max-w-sm">
@@ -867,9 +1018,9 @@ const handleLogout = async () => {
                       [
                         ['all', 'All'],
                         ['pending', 'Pending'],
-                        ['active', 'In Transit'],
+                        ['active', 'Approved / Transit'],
                         ['delivered', 'Delivered'],
-                        ['cancelled', 'Cancelled'],
+                        ['cancelled', 'Cancelled / Denied'],
                       ] as const
                     ).map(([key, label]) => (
                       <button
@@ -907,9 +1058,6 @@ const handleLogout = async () => {
                 ) : visibleOrders.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-14 text-center">
                     <p className="text-sm font-bold">No matching orders in view.</p>
-                    <p className="mt-1 text-xs text-[#2b2a16]/65">
-                      Try another filter or browse fresh items in the shop.
-                    </p>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -1002,11 +1150,106 @@ const handleLogout = async () => {
                 )}
               </div>
             )}
+
+            {tab === 'transactions' && (
+              <div className="space-y-3 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
+                {loadingTxns ? (
+                  <div className="flex items-center justify-center gap-2 py-16 text-xs text-[#556B2F]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading your transactions...</span>
+                  </div>
+                ) : transactions.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-14 text-center">
+                    <p className="text-sm font-bold">No transactions recorded yet.</p>
+                  </div>
+                ) : (
+                  transactions.map((txn) => (
+                    <div
+                      key={txn._id || txn.transactionId}
+                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-black text-[#394d22]">
+                            {txn.transactionId}
+                          </span>
+                          <span className="rounded-full bg-[#eef3e2] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#556B2F]">
+                            Order {txn.orderId}
+                          </span>
+                          <span className="rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                            {txn.paymentMethod}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#2b2a16]/65">
+                          {formatDate(txn.paidAt || txn.createdAt)} ·{' '}
+                          {txn.storeName || 'GreenBasket Flagship'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 sm:justify-end">
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${statusPill(
+                            txn.status === 'refunded' || txn.status === 'failed'
+                              ? 'cancelled'
+                              : txn.status === 'paid'
+                                ? 'delivered'
+                                : 'pending'
+                          )}`}
+                        >
+                          {txn.status}
+                        </span>
+                        <span className="font-mono text-sm font-black">
+                          ৳{Number(txn.amount || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {tab === 'refunds' && (
+              <div className="space-y-3 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
+                {loadingTxns ? (
+                  <div className="flex items-center justify-center gap-2 py-16 text-xs text-[#556B2F]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading your refunds...</span>
+                  </div>
+                ) : refunds.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-14 text-center">
+                    <p className="text-sm font-bold">No refunds issued on your account.</p>
+                  </div>
+                ) : (
+                  refunds.map((ref) => (
+                    <div
+                      key={ref._id || ref.transactionId}
+                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[#9b2c2c]/25 bg-[#fef2f2]/55 p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-black text-[#9b2c2c]">
+                            {ref.transactionId}
+                          </span>
+                          <span className="rounded-full bg-[#FFFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#394d22]">
+                            Order {ref.orderId}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#2b2a16]/70">
+                          Refunded {formatDate(ref.paidAt || ref.createdAt)} ·{' '}
+                          {ref.paymentMethod.toUpperCase()}
+                        </p>
+                      </div>
+                      <span className="font-mono text-sm font-black text-[#9b2c2c]">
+                        ৳{Number(ref.amount || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </section>
         </div>
       </div>
 
-      {/* Order Details Modal */}
       <AnimatePresence>
         {selectedOrder && (
           <motion.div
@@ -1046,15 +1289,23 @@ const handleLogout = async () => {
                   <strong>Store:</strong> {selectedOrder.storeName || 'GreenBasket Flagship'}
                 </p>
                 <p>
+                  <strong>Approval:</strong> {selectedOrder.approvalStatus || 'pending'}
+                </p>
+                {selectedOrder.rejectionReason && (
+                  <p className="text-[#9b2c2c]">
+                    <strong>Reason:</strong> {selectedOrder.rejectionReason}
+                  </p>
+                )}
+                <p>
                   <strong>Address:</strong> {selectedOrder.address}
                 </p>
                 <p>
                   <strong>Payment:</strong> {(selectedOrder.paymentMethod || 'cod').toUpperCase()} ·{' '}
                   {selectedOrder.paymentStatus || 'unpaid'}
                 </p>
-                {selectedOrder.transactionId && (
-                  <p className="font-mono text-[11px]">
-                    <strong>Txn:</strong> {selectedOrder.transactionId}
+                {selectedOrder.refundId && (
+                  <p className="font-mono text-[11px] text-[#9b2c2c]">
+                    <strong>Refund ID:</strong> {selectedOrder.refundId}
                   </p>
                 )}
               </div>
@@ -1106,7 +1357,6 @@ const handleLogout = async () => {
         )}
       </AnimatePresence>
 
-      {/* Single Order Delete Confirmation Modal */}
       <AnimatePresence>
         {orderToDelete && (
           <motion.div
@@ -1171,7 +1421,6 @@ const handleLogout = async () => {
         )}
       </AnimatePresence>
 
-      {/* Bulk Clear Finished Orders Confirmation Modal */}
       <AnimatePresence>
         {confirmClearAllOpen && (
           <motion.div
@@ -1202,8 +1451,7 @@ const handleLogout = async () => {
                     Delete {stats.finished} finished orders?
                   </h3>
                   <p className="mt-1 text-xs text-[#2b2a16]/75">
-                    Only delivered and cancelled orders will be deleted. Any pending or in-transit
-                    orders stay untouched.
+                    Only delivered, cancelled, or disapproved orders will be deleted.
                   </p>
                 </div>
               </div>
