@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Loader2,
   Package,
+  ShieldAlert,
   ShoppingBag,
   Sparkles,
   Store,
@@ -34,6 +35,11 @@ interface StoredCartItem {
   price: number;
   image: string;
   qty: number;
+}
+
+interface SessionUserInfo {
+  role: string;
+  storeName?: string;
 }
 
 const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
@@ -348,6 +354,14 @@ function getAuthToken(): string | null {
   return null;
 }
 
+function extractStoreName(raw: Record<string, unknown>): string {
+  const candidates = [raw.storeName, raw.assignedStore, raw.assignedStoreName, raw.store];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+  }
+  return '';
+}
+
 function extractProduct(data: unknown): Product | null {
   if (!data || typeof data !== 'object') return null;
   const obj = data as { product?: Product; data?: Product };
@@ -364,6 +378,7 @@ function ProductDetailContent({ params }: PageProps) {
 
   const [mounted, setMounted] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+  const [sessionUser, setSessionUser] = useState<SessionUserInfo | null>(null);
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -412,6 +427,14 @@ function ProductDetailContent({ params }: PageProps) {
         });
 
         if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const rawUser = (data?.user || data) as Record<string, unknown> | null;
+          if (!cancelled && rawUser) {
+            setSessionUser({
+              role: String(rawUser.role || 'customer').toLowerCase(),
+              storeName: extractStoreName(rawUser) || undefined,
+            });
+          }
           if (!cancelled) setAuthChecked(true);
           return;
         }
@@ -491,6 +514,17 @@ function ProductDetailContent({ params }: PageProps) {
     };
   }, [mounted, authChecked, id]);
 
+  const isStoreManager =
+    sessionUser?.role === 'manager' || sessionUser?.role === 'store_manager';
+  const ownsThisStore =
+    Boolean(isStoreManager) &&
+    Boolean(sessionUser?.storeName) &&
+    Boolean(product?.storeName) &&
+    sessionUser!.storeName!.trim().toLowerCase() === product!.storeName.trim().toLowerCase();
+  const blocksOwnStorePurchase = Boolean(
+    isStoreManager && (ownsThisStore || !sessionUser?.storeName)
+  );
+
   const handleCrateMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width - 0.5;
@@ -506,6 +540,12 @@ function ProductDetailContent({ params }: PageProps) {
 
   const handleAddToCart = async () => {
     if (!product || product.stock <= 0) return;
+
+    if (blocksOwnStorePurchase) {
+      toast.error('Store managers cannot buy products from their own assigned store.');
+      return;
+    }
+
     const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
     const token = getAuthToken();
     const signInHref = `/sign-in?redirect=${encodeURIComponent(pathname || `/products/${id}`)}`;
@@ -929,60 +969,80 @@ function ProductDetailContent({ params }: PageProps) {
               }}
               className="relative pt-1"
             >
-              <AnimatePresence>
-                {burstKey > 0 && (
-                  <motion.div
-                    key={`burst-${burstKey}`}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                  >
-                    {[
-                      { x: -110, y: -42, rot: -45, color: '#de5b2d' },
-                      { x: 115, y: -48, rot: 55, color: '#e5b83b' },
-                      { x: -75, y: -68, rot: -25, color: '#556B2F' },
-                      { x: 80, y: -66, rot: 35, color: '#de5b2d' },
-                      { x: 0, y: -76, rot: 0, color: '#4f772d' },
-                    ].map((p, i) => (
-                      <motion.span
-                        key={i}
-                        initial={{ x: 0, y: 0, scale: 0.4, opacity: 1, rotate: 0 }}
-                        animate={{ x: p.x, y: p.y, scale: [0.4, 1.4, 0], opacity: [1, 1, 0], rotate: p.rot }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.68, ease: 'easeOut' }}
-                        style={{ backgroundColor: p.color }}
-                        className="absolute h-3 w-3 rounded-full"
-                      />
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {blocksOwnStorePurchase ? (
+                <div className="rounded-[1.5rem] border-2 border-[#de5b2d]/40 bg-[#fef9ec] p-4 text-xs text-[#92400e]">
+                  <p className="flex items-center gap-1.5 font-mono text-[11px] font-black uppercase">
+                    <ShieldAlert className="h-4 w-4 text-[#de5b2d]" />
+                    Purchasing Disabled for Store Manager
+                  </p>
+                  <p className="mt-1">
+                    You cannot buy products from your own assigned store ({product.storeName}).
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <AnimatePresence>
+                    {burstKey > 0 && (
+                      <motion.div
+                        key={`burst-${burstKey}`}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                      >
+                        {[
+                          { x: -110, y: -42, rot: -45, color: '#de5b2d' },
+                          { x: 115, y: -48, rot: 55, color: '#e5b83b' },
+                          { x: -75, y: -68, rot: -25, color: '#556B2F' },
+                          { x: 80, y: -66, rot: 35, color: '#de5b2d' },
+                          { x: 0, y: -76, rot: 0, color: '#4f772d' },
+                        ].map((p, i) => (
+                          <motion.span
+                            key={i}
+                            initial={{ x: 0, y: 0, scale: 0.4, opacity: 1, rotate: 0 }}
+                            animate={{
+                              x: p.x,
+                              y: p.y,
+                              scale: [0.4, 1.4, 0],
+                              opacity: [1, 1, 0],
+                              rotate: p.rot,
+                            }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.68, ease: 'easeOut' }}
+                            style={{ backgroundColor: p.color }}
+                            className="absolute h-3 w-3 rounded-full"
+                          />
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
-              <motion.button
-                type="button"
-                disabled={isOut || addingToCart}
-                onClick={handleAddToCart}
-                whileHover={isOut || addingToCart ? undefined : { y: -5, scale: 1.025, rotate: -0.8 }}
-                whileTap={isOut || addingToCart ? undefined : { scale: 0.92, rotate: 1 }}
-                transition={{ type: 'spring', stiffness: 480, damping: 16 }}
-                className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full border-2 border-[#394d22] bg-[#556B2F] px-6 py-4 font-mono text-xs font-black tracking-[0.16em] text-[#FFFDF5] uppercase shadow-[0_6px_0_#394d22] transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {addingToCart ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Adding...</span>
-                  </>
-                ) : (
-                  <>
-                    <motion.span
-                      animate={isOut ? undefined : { rotate: [0, -14, 14, 0] }}
-                      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-                    >
-                      <ShoppingBag className="h-4 w-4" />
-                    </motion.span>
-                    <span>{isOut ? 'Out of Stock' : 'Add to Cart'}</span>
-                  </>
-                )}
-              </motion.button>
+                  <motion.button
+                    type="button"
+                    disabled={isOut || addingToCart}
+                    onClick={handleAddToCart}
+                    whileHover={isOut || addingToCart ? undefined : { y: -5, scale: 1.025, rotate: -0.8 }}
+                    whileTap={isOut || addingToCart ? undefined : { scale: 0.92, rotate: 1 }}
+                    transition={{ type: 'spring', stiffness: 480, damping: 16 }}
+                    className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full border-2 border-[#394d22] bg-[#556B2F] px-6 py-4 font-mono text-xs font-black tracking-[0.16em] text-[#FFFDF5] uppercase shadow-[0_6px_0_#394d22] transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {addingToCart ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Adding...</span>
+                      </>
+                    ) : (
+                      <>
+                        <motion.span
+                          animate={isOut ? undefined : { rotate: [0, -14, 14, 0] }}
+                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                        >
+                          <ShoppingBag className="h-4 w-4" />
+                        </motion.span>
+                        <span>{isOut ? 'Out of Stock' : 'Add to Cart'}</span>
+                      </>
+                    )}
+                  </motion.button>
+                </>
+              )}
             </motion.div>
           </motion.div>
         </div>

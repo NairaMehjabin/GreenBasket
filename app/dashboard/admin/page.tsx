@@ -392,6 +392,7 @@ function CuteDropdown({
   className = '',
   menuMinWidthClass = 'min-w-[210px]',
   size = 'sm',
+  alignRight = false,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -403,6 +404,7 @@ function CuteDropdown({
   className?: string;
   menuMinWidthClass?: string;
   size?: 'sm' | 'md';
+  alignRight?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -434,7 +436,7 @@ function CuteDropdown({
   const activeOption = options.find((opt) => opt.value === value) ?? options[0];
 
   return (
-    <div ref={wrapperRef} className={`relative ${className}`}>
+    <div ref={wrapperRef} className={`relative ${open ? 'z-50' : 'z-10'} ${className}`}>
       <button
         type="button"
         role="combobox"
@@ -480,7 +482,9 @@ function CuteDropdown({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className={`absolute top-[calc(100%+8px)] left-0 z-40 w-full ${menuMinWidthClass} overflow-hidden rounded-[1.5rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] shadow-[6px_6px_0px_0px_#394d22]`}
+          className={`absolute top-[calc(100%+8px)] ${
+            alignRight ? 'right-0' : 'left-0'
+          } z-50 w-full ${menuMinWidthClass} max-w-[92vw] overflow-hidden rounded-[1.5rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] shadow-[6px_6px_0px_0px_#394d22]`}
         >
           <div className="flex items-center justify-between border-b-2 border-dashed border-[#394d22]/25 bg-[#eef3e2] px-3.5 py-2 font-mono text-[10px] font-black tracking-wider text-[#556B2F] uppercase">
             <span className="flex items-center gap-1.5">
@@ -623,13 +627,9 @@ function hasOffer(p: ProductRecord): boolean {
   );
 }
 
-function getManagerOrStoreLabel(p: ProductRecord): string {
-  return (
-    p.managerName ||
-    p.storeManager ||
-    p.storeName ||
-    'GreenBasket Flagship'
-  ).trim();
+// Store name is the ringleader; managerName stays stored on Product
+function getStoreLabel(p: ProductRecord): string {
+  return (p.storeName || 'GreenBasket Flagship').trim();
 }
 
 function getCreatedTimestamp(p: ProductRecord): number {
@@ -700,9 +700,9 @@ export default function AdminDashboardPage() {
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   const [productSearch, setProductSearch] = useState('');
-  const [managerSearch, setManagerSearch] = useState('');
+  const [storeSearch, setStoreSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | GroceryCategoryKey>('all');
-  const [selectedManager, setSelectedManager] = useState('all');
+  const [selectedStore, setSelectedStore] = useState('all');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [offersOnly, setOffersOnly] = useState(false);
@@ -994,10 +994,10 @@ export default function AdminDashboardPage() {
     return counts;
   }, [products]);
 
-  const managerCounts = useMemo(() => {
+  const storeCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of products) {
-      const label = getManagerOrStoreLabel(p);
+      const label = getStoreLabel(p);
       if (label) counts.set(label, (counts.get(label) || 0) + 1);
     }
     return counts;
@@ -1017,13 +1017,13 @@ export default function AdminDashboardPage() {
     [categoryCounts, products.length]
   );
 
-  const managerOptions = useMemo<CuteDropdownOption[]>(() => {
-    const sorted = Array.from(managerCounts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  const storeOptions = useMemo<CuteDropdownOption[]>(() => {
+    const sorted = Array.from(storeCounts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
     return [
-      { value: 'all', label: 'All Managers / Stores', icon: '🏪', count: products.length },
+      { value: 'all', label: 'All Stores', icon: '🏪', count: products.length },
       ...sorted.map(([name, count]) => ({ value: name, label: name, icon: '🌿', count })),
     ];
-  }, [managerCounts, products.length]);
+  }, [storeCounts, products.length]);
 
   const sortOptions = useMemo<CuteDropdownOption[]>(
     () => SORT_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label, icon: opt.emoji })),
@@ -1032,7 +1032,7 @@ export default function AdminDashboardPage() {
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
-    const mq = managerSearch.trim().toLowerCase();
+    const sq = storeSearch.trim().toLowerCase();
     const min = minPrice.trim() !== '' ? Number(minPrice) : null;
     const max = maxPrice.trim() !== '' ? Number(maxPrice) : null;
 
@@ -1040,15 +1040,10 @@ export default function AdminDashboardPage() {
       const canonicalCat = normalizeCategory(p.category);
       if (selectedCategory !== 'all' && canonicalCat !== selectedCategory) return false;
 
-      const managerLabel = getManagerOrStoreLabel(p);
-      if (selectedManager !== 'all' && managerLabel !== selectedManager) return false;
+      const storeLabel = getStoreLabel(p);
+      if (selectedStore !== 'all' && storeLabel !== selectedStore) return false;
 
-      if (mq) {
-        const matchesManager =
-          managerLabel.toLowerCase().includes(mq) ||
-          (p.storeName || '').toLowerCase().includes(mq);
-        if (!matchesManager) return false;
-      }
+      if (sq && !storeLabel.toLowerCase().includes(sq)) return false;
 
       if (q) {
         const catLabel = (CATEGORY_LABEL_MAP.get(canonicalCat) || '').toLowerCase();
@@ -1058,7 +1053,7 @@ export default function AdminDashboardPage() {
           (p.category || '').toLowerCase().includes(q) ||
           catLabel.includes(q) ||
           canonicalCat.includes(q) ||
-          managerLabel.toLowerCase().includes(q);
+          storeLabel.toLowerCase().includes(q);
         if (!matchesName) return false;
       }
 
@@ -1095,22 +1090,22 @@ export default function AdminDashboardPage() {
     return list;
   }, [
     inStockOnly,
-    managerSearch,
     maxPrice,
     minPrice,
     offersOnly,
     productSearch,
     products,
     selectedCategory,
-    selectedManager,
+    selectedStore,
     sortBy,
+    storeSearch,
   ]);
 
   const hasActiveProductFilters =
     Boolean(productSearch.trim()) ||
     selectedCategory !== 'all' ||
-    selectedManager !== 'all' ||
-    Boolean(managerSearch.trim()) ||
+    selectedStore !== 'all' ||
+    Boolean(storeSearch.trim()) ||
     minPrice.trim() !== '' ||
     maxPrice.trim() !== '' ||
     offersOnly ||
@@ -1119,9 +1114,9 @@ export default function AdminDashboardPage() {
 
   const handleResetProductFilters = () => {
     setProductSearch('');
-    setManagerSearch('');
+    setStoreSearch('');
     setSelectedCategory('all');
-    setSelectedManager('all');
+    setSelectedStore('all');
     setMinPrice('');
     setMaxPrice('');
     setOffersOnly(false);
@@ -1215,7 +1210,7 @@ export default function AdminDashboardPage() {
     setConfirmModal({
       badge: 'Delete Product',
       title: `Delete "${product.name}"?`,
-      description: `This removes ${product.name} from ${product.storeName || 'GreenBasket'} permanently and cannot be undone.`,
+      description: `This removes ${product.name} from ${getStoreLabel(product)} permanently and cannot be undone.`,
       confirmLabel: 'Delete Item',
       cancelLabel: 'Keep It',
       tone: 'danger',
@@ -1354,8 +1349,8 @@ export default function AdminDashboardPage() {
   const displayEmail = profile.email || 'admin@greenbasket.app';
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#FFFDF5] pt-36 pb-16 text-[#2b2a16] sm:pt-40">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+    <div className="relative min-h-screen bg-[#FFFDF5] pt-36 pb-16 text-[#2b2a16] sm:pt-40">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         <div
           style={{
             backgroundImage: 'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
@@ -1741,6 +1736,7 @@ export default function AdminDashboardPage() {
                               disabled={busyUserId === id || isSelf}
                               className="w-36"
                               menuMinWidthClass="min-w-[180px]"
+                              alignRight
                             />
 
                             {isProtectedAdmin ? (
@@ -1776,7 +1772,7 @@ export default function AdminDashboardPage() {
                 )}
               </div>
             ) : tab === 'products' ? (
-              <div className="space-y-5">
+              <div className="space-y-5 overflow-visible">
                 {sectionErrors.products && (
                   <ErrorRetryBanner
                     message={sectionErrors.products}
@@ -1786,7 +1782,7 @@ export default function AdminDashboardPage() {
 
                 <section
                   aria-label="Catalog filters"
-                  className="space-y-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#eef3e2] p-5 shadow-[6px_6px_0px_0px_#394d22]"
+                  className="relative z-20 space-y-4 overflow-visible rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#eef3e2] p-5 shadow-[6px_6px_0px_0px_#394d22]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-mono text-xs font-black tracking-wider text-[#394d22] uppercase">
@@ -1820,22 +1816,22 @@ export default function AdminDashboardPage() {
                         type="text"
                         value={productSearch}
                         onChange={(e) => setProductSearch(e.target.value)}
-                        placeholder="Search by item name, notes..."
+                        placeholder="Search by item name, store, notes..."
                         className="w-full rounded-2xl border-2 border-[#394d22]/35 bg-[#FFFDF5] py-2.5 pr-3 pl-9 font-sans text-xs font-semibold text-[#2b2a16] placeholder-[#394d22]/45 focus:border-[#556B2F] focus:outline-none"
                       />
                     </label>
 
                     <label className="relative md:col-span-4">
-                      <span className="sr-only">Search by manager or store</span>
+                      <span className="sr-only">Search by store name</span>
                       <Store
                         size={15}
                         className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[#de5b2d]"
                       />
                       <input
                         type="text"
-                        value={managerSearch}
-                        onChange={(e) => setManagerSearch(e.target.value)}
-                        placeholder="Manager or store name..."
+                        value={storeSearch}
+                        onChange={(e) => setStoreSearch(e.target.value)}
+                        placeholder="Search by store name..."
                         className="w-full rounded-2xl border-2 border-[#394d22]/35 bg-[#FFFDF5] py-2.5 pr-3 pl-9 font-sans text-xs font-semibold text-[#2b2a16] placeholder-[#394d22]/45 focus:border-[#556B2F] focus:outline-none"
                       />
                     </label>
@@ -1850,6 +1846,7 @@ export default function AdminDashboardPage() {
                       size="md"
                       className="md:col-span-3"
                       menuMinWidthClass="min-w-[220px]"
+                      alignRight
                     />
                   </div>
 
@@ -1869,12 +1866,12 @@ export default function AdminDashboardPage() {
                     />
 
                     <CuteDropdown
-                      value={selectedManager}
-                      onChange={setSelectedManager}
-                      options={managerOptions}
-                      ariaLabel="Filter by manager or store"
-                      menuHeaderTitle="Store Managers"
-                      menuHeaderBadge={`${Math.max(0, managerOptions.length - 1)} shops`}
+                      value={selectedStore}
+                      onChange={setSelectedStore}
+                      options={storeOptions}
+                      ariaLabel="Filter by store"
+                      menuHeaderTitle="Stores"
+                      menuHeaderBadge={`${Math.max(0, storeOptions.length - 1)} shops`}
                       size="md"
                       className="lg:col-span-2"
                       menuMinWidthClass="min-w-[250px]"
@@ -1949,6 +1946,8 @@ export default function AdminDashboardPage() {
                       const stock = Math.max(0, Number(p.stock ?? 0));
                       const pricing = getEffectivePrice(p);
                       const isBusy = busyProductId === p._id;
+                      const catKey = normalizeCategory(p.category);
+                      const catLabel = CATEGORY_LABEL_MAP.get(catKey) || p.category || 'Grocery';
                       return (
                         <article
                           key={p._id}
@@ -1974,7 +1973,7 @@ export default function AdminDashboardPage() {
 
                             <div className="p-4">
                               <p className="font-mono text-[10px] font-bold text-[#556B2F] uppercase">
-                                {p.category || 'Grocery'} · {getManagerOrStoreLabel(p)}
+                                {catLabel} · {getStoreLabel(p)}
                               </p>
                               <h3 className="mt-1 line-clamp-1 text-sm font-extrabold text-[#2b2a16]">
                                 {p.name}
@@ -2080,6 +2079,7 @@ export default function AdminDashboardPage() {
                               disabled={busyOrderId === target}
                               className="w-48"
                               menuMinWidthClass="min-w-[220px]"
+                              alignRight
                             />
                             <button
                               type="button"
