@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -18,7 +18,6 @@ import {
   LayoutDashboard,
   PackageCheck,
   Receipt,
-  RotateCcw,
   UserCircle2,
   LogOut,
   Menu,
@@ -28,7 +27,6 @@ import {
   Sparkles,
   Store,
   CheckCircle2,
-  XCircle,
   Hourglass,
   Layers,
   Loader2,
@@ -39,6 +37,7 @@ import {
   Trash2,
   Compass,
   AlertTriangle,
+  CreditCard,
 } from 'lucide-react';
 import { authClient } from '@/lib/authClient';
 
@@ -47,8 +46,8 @@ const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').re
   ''
 );
 
-type DashboardTab = 'overview' | 'orders' | 'transactions' | 'refunds';
-type StatusFilter = 'all' | 'pending' | 'active' | 'delivered' | 'cancelled';
+type DashboardTab = 'overview' | 'orders' | 'transactions';
+type StatusFilter = 'all' | 'awaiting_payment' | 'pending' | 'active' | 'delivered' | 'cancelled';
 
 interface OrderItem {
   productId?: string;
@@ -75,7 +74,6 @@ interface CustomerOrder {
   paymentStatus?: 'unpaid' | 'paid' | 'failed' | 'cancelled' | 'refunded';
   approvalStatus?: 'pending' | 'approved' | 'disapproved';
   rejectionReason?: string;
-  refundId?: string;
   transactionId?: string;
   orderStatus: string;
   riderName?: string;
@@ -108,19 +106,41 @@ interface SessionProfile {
 
 const CHART_COLORS = ['#de5b2d', '#556B2F', '#394d22', '#9b2c2c'];
 
+function isOrderApprovedAwaitingPayment(order: CustomerOrder): boolean {
+  const raw = (order.orderStatus || 'pending').toLowerCase().trim();
+  const approval = (order.approvalStatus || '').toLowerCase().trim();
+  const payStatus = (order.paymentStatus || 'unpaid').toLowerCase().trim();
+
+  if (raw === 'cancelled' || raw === 'canceled' || raw === 'disapproved' || approval === 'disapproved') {
+    return false;
+  }
+  if (raw === 'delivered' || raw === 'completed' || payStatus === 'paid') {
+    return false;
+  }
+  return approval === 'approved' || raw === 'approved';
+}
+
 function normalizeOrderStatus(
-  order: Pick<CustomerOrder, 'orderStatus' | 'riderProgress' | 'createdAt' | 'timestamp'>,
+  order: CustomerOrder,
   now: number
 ) {
   const raw = (order.orderStatus || 'pending').toLowerCase().trim();
-  if (raw === 'delivered' || raw === 'completed') {
-    return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
-  }
-  if (raw === 'disapproved') {
+  const approval = (order.approvalStatus || '').toLowerCase().trim();
+
+  if (raw === 'disapproved' || approval === 'disapproved') {
     return { key: 'cancelled' as const, label: 'Disapproved', isTerminal: true };
   }
   if (raw === 'cancelled' || raw === 'canceled') {
     return { key: 'cancelled' as const, label: 'Cancelled', isTerminal: true };
+  }
+  if (raw === 'pending' || approval === 'pending') {
+    return { key: 'pending' as const, label: 'Pending Approval', isTerminal: false };
+  }
+  if (raw === 'delivered' || raw === 'completed') {
+    return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
+  }
+  if (isOrderApprovedAwaitingPayment(order)) {
+    return { key: 'awaiting_payment' as const, label: 'Approved · Pay Now', isTerminal: false };
   }
 
   const createdMs =
@@ -140,9 +160,6 @@ function normalizeOrderStatus(
     return { key: 'delivered' as const, label: 'Delivered', isTerminal: true };
   }
 
-  if (raw === 'pending') {
-    return { key: 'pending' as const, label: 'Pending Approval', isTerminal: false };
-  }
   const labels: Record<string, string> = {
     approved: 'Approved',
     confirmed: 'Confirmed',
@@ -157,14 +174,16 @@ function normalizeOrderStatus(
   };
 }
 
-function statusPill(statusKey: 'pending' | 'active' | 'delivered' | 'cancelled') {
+function statusPill(
+  statusKey: 'pending' | 'awaiting_payment' | 'active' | 'delivered' | 'cancelled'
+) {
   if (statusKey === 'delivered') {
     return 'border-[#556B2F]/30 bg-[#eef3e2] text-[#394d22]';
   }
   if (statusKey === 'cancelled') {
     return 'border-[#9b2c2c]/25 bg-[#fef2f2] text-[#9b2c2c]';
   }
-  if (statusKey === 'pending') {
+  if (statusKey === 'pending' || statusKey === 'awaiting_payment') {
     return 'border-[#b45309]/25 bg-[#fef9ec] text-[#92400e]';
   }
   return 'border-[#de5b2d]/30 bg-[#fff4ef] text-[#b8431c]';
@@ -204,6 +223,8 @@ export default function CustomerDashboardPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [clearingFinished, setClearingFinished] = useState(false);
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const verifiedReturnRef = useRef<string | null>(null);
 
   useEffect(() => {
     setNow(Date.now());
@@ -313,13 +334,52 @@ export default function CustomerDashboardPage() {
     };
   }, [fetchOrdersAndTransactions]);
 
-  const refunds = useMemo(
-    () => transactions.filter((t) => t.status === 'refunded'),
-    [transactions]
+  // Verify Stripe return if redirected back to /dashboard/customer
+  useEffect(() => {
+    if (typeof window === 'undefined' || !profile) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const returnedOrderId = params.get('orderId');
+    const sessionId = params.get('session_id');
+    if (!paymentState || !returnedOrderId) return;
+
+    const dedupeKey = `${paymentState}:${returnedOrderId}:${sessionId || ''}`;
+    if (verifiedReturnRef.current === dedupeKey) return;
+    verifiedReturnRef.current = dedupeKey;
+
+    if (paymentState === 'cancelled') {
+      toast.error(`Stripe payment cancelled for ${returnedOrderId}.`);
+      router.replace('/dashboard/customer');
+      return;
+    }
+
+    if (paymentState === 'success') {
+      const qs = new URLSearchParams({ orderId: returnedOrderId });
+      if (sessionId) qs.set('session_id', sessionId);
+      fetch(`${API_BASE}/api/transactions/stripe/verify?${qs.toString()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.status === 'paid') {
+            toast.success(`Stripe payment confirmed for ${returnedOrderId}!`);
+          }
+          void fetchOrdersAndTransactions();
+        })
+        .catch(() => void fetchOrdersAndTransactions())
+        .finally(() => router.replace('/dashboard/customer'));
+    }
+  }, [profile, fetchOrdersAndTransactions, router]);
+
+  const approvedAwaitingPaymentOrders = useMemo(
+    () => orders.filter((o) => isOrderApprovedAwaitingPayment(o)),
+    [orders]
   );
 
   const stats = useMemo(() => {
     let pending = 0;
+    let awaitingPayment = 0;
     let active = 0;
     let delivered = 0;
     let cancelled = 0;
@@ -328,6 +388,7 @@ export default function CustomerDashboardPage() {
     for (const o of orders) {
       const info = normalizeOrderStatus(o, now);
       if (info.key === 'pending') pending += 1;
+      else if (info.key === 'awaiting_payment') awaitingPayment += 1;
       else if (info.key === 'active') active += 1;
       else if (info.key === 'delivered') delivered += 1;
       else if (info.key === 'cancelled') cancelled += 1;
@@ -337,26 +398,25 @@ export default function CustomerDashboardPage() {
       }
     }
 
-    const refundedAmount = refunds.reduce((sum, r) => sum + Number(r.amount || 0), 0);
-
     return {
       total: orders.length,
       pending,
+      awaitingPayment,
       active,
       delivered,
       cancelled,
       spent,
-      refundedAmount,
       finished: delivered + cancelled,
     };
-  }, [orders, refunds, now]);
+  }, [orders, now]);
 
   const chartData = useMemo(
     () => [
       { name: 'Pending', value: stats.pending },
-      { name: 'Approved/Transit', value: stats.active },
+      { name: 'Pay Now', value: stats.awaitingPayment },
+      { name: 'In Transit', value: stats.active },
       { name: 'Delivered', value: stats.delivered },
-      { name: 'Cancelled/Denied', value: stats.cancelled },
+      { name: 'Cancelled', value: stats.cancelled },
     ],
     [stats]
   );
@@ -374,6 +434,28 @@ export default function CustomerDashboardPage() {
       return Boolean(idMatch || storeMatch || itemMatch);
     });
   }, [orders, statusFilter, searchQuery, now]);
+
+  const handlePayWithStripe = async (order: CustomerOrder) => {
+    if (!order.orderId) return;
+    try {
+      setPayingOrderId(order.orderId);
+      const res = await fetch(`${API_BASE}/api/transactions/stripe/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderId: order.orderId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.checkoutUrl) {
+        throw new Error(data?.message || 'Could not start Stripe checkout.');
+      }
+      window.location.href = data.checkoutUrl;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Stripe checkout failed.');
+    } finally {
+      setPayingOrderId(null);
+    }
+  };
 
   const handleCancelOrder = async (order: CustomerOrder) => {
     const info = normalizeOrderStatus(order, now);
@@ -494,7 +576,7 @@ export default function CustomerDashboardPage() {
           <ShoppingBag className="mx-auto mb-3 h-8 w-8 text-[#556B2F]" />
           <h1 className="text-xl font-black">Sign in for your basket hub</h1>
           <p className="mt-1.5 text-xs text-[#2b2a16]/70">
-            Your orders, transactions, refunds, and account settings stay private to your session.
+            Your orders, transactions, and account settings stay private to your session.
           </p>
           <Link
             href="/sign-in?redirect=/dashboard/customer"
@@ -604,16 +686,22 @@ export default function CustomerDashboardPage() {
                     <PackageCheck className="h-4 w-4" />
                     <span>My Orders</span>
                   </span>
-                  {orders.length > 0 && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                        tab === 'orders'
-                          ? 'bg-[#FFFDF5] text-[#394d22]'
-                          : 'bg-[#de5b2d]/15 text-[#de5b2d]'
-                      }`}
-                    >
-                      {orders.length}
+                  {approvedAwaitingPaymentOrders.length > 0 ? (
+                    <span className="rounded-full bg-[#de5b2d] px-2 py-0.5 font-mono text-[10px] text-[#FFFDF5]">
+                      {approvedAwaitingPaymentOrders.length} pay
                     </span>
+                  ) : (
+                    orders.length > 0 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                          tab === 'orders'
+                            ? 'bg-[#FFFDF5] text-[#394d22]'
+                            : 'bg-[#de5b2d]/15 text-[#de5b2d]'
+                        }`}
+                      >
+                        {orders.length}
+                      </span>
+                    )
                   )}
                 </button>
 
@@ -646,35 +734,6 @@ export default function CustomerDashboardPage() {
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('refunds');
-                    setSidebarOpen(false);
-                  }}
-                  className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
-                    tab === 'refunds'
-                      ? 'bg-[#556B2F] text-[#FFFDF5]'
-                      : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Refunds</span>
-                  </span>
-                  {refunds.length > 0 && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                        tab === 'refunds'
-                          ? 'bg-[#FFFDF5] text-[#394d22]'
-                          : 'bg-[#fef2f2] text-[#9b2c2c]'
-                      }`}
-                    >
-                      {refunds.length}
-                    </span>
-                  )}
-                </button>
-
                 <Link
                   href={profileHref}
                   onClick={() => setSidebarOpen(false)}
@@ -685,7 +744,6 @@ export default function CustomerDashboardPage() {
                 </Link>
               </nav>
 
-              {/* Sidebar Recent Orders Quick List */}
               <div className="mt-4 border-t border-dashed border-[#394d22]/20 pt-4">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="font-mono text-[10px] font-bold tracking-wider text-[#394d22] uppercase">
@@ -782,22 +840,31 @@ export default function CustomerDashboardPage() {
                     ? 'Basket Overview'
                     : tab === 'orders'
                       ? 'My Orders'
-                      : tab === 'transactions'
-                        ? 'My Transactions'
-                        : 'Refunds'}
+                      : 'My Transactions'}
                 </h1>
                 <p className="mt-0.5 text-xs text-[#2b2a16]/70">
                   {tab === 'overview'
-                    ? 'Orders stay pending until manager approval; disapproved Stripe payments are refunded.'
+                    ? 'Pay approved orders with Stripe to unlock rider dispatch, and review receipts.'
                     : tab === 'orders'
-                      ? 'Track approval status, cancel pending orders, or delete finished receipts.'
-                      : tab === 'transactions'
-                        ? 'Every payment record tied to your GreenBasket account.'
-                        : 'Stripe refunds issued from disapproved or refunded orders.'}
+                      ? 'Complete Stripe payment on approved orders, cancel pending orders, or delete finished receipts.'
+                      : 'Every payment record tied to your GreenBasket account.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {approvedAwaitingPaymentOrders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('orders');
+                      setStatusFilter('awaiting_payment');
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#de5b2d] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#556B2F]"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    Pay Approved ({approvedAwaitingPaymentOrders.length})
+                  </button>
+                )}
                 <Link
                   href={profileHref}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-4 py-2 font-mono text-[11px] font-bold text-[#394d22] uppercase transition hover:bg-[#eef3e2]"
@@ -815,9 +882,70 @@ export default function CustomerDashboardPage() {
               </div>
             </div>
 
+            {approvedAwaitingPaymentOrders.length > 0 && tab !== 'transactions' && (
+              <div className="space-y-3 rounded-3xl border-2 border-[#de5b2d]/40 bg-[#fef9ec] p-5 shadow-[0_6px_20px_rgba(222,91,45,0.08)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-[10px] font-black tracking-wider text-[#de5b2d] uppercase">
+                      Approved · Awaiting Payment
+                    </span>
+                    <h2 className="text-base font-black text-[#2b2a16]">
+                      Complete Stripe payment to start rider dispatch
+                    </h2>
+                  </div>
+                  <span className="rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-1 font-mono text-[10px] font-bold text-[#394d22]">
+                    {approvedAwaitingPaymentOrders.length} ready
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {approvedAwaitingPaymentOrders.map((order) => (
+                    <div
+                      key={order._id || order.orderId}
+                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[#394d22]/20 bg-[#FFFDF5] p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-black text-[#394d22]">
+                            {order.orderId}
+                          </span>
+                          <span className="rounded-full bg-[#eef3e2] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#556B2F]">
+                            {order.storeName || 'GreenBasket'}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#92400e] uppercase">
+                            {(order.paymentMethod || 'stripe')} · {order.paymentStatus || 'unpaid'}
+                          </span>
+                        </div>
+                        <p className="truncate text-xs text-[#2b2a16]/70">{order.address}</p>
+                      </div>
+
+                      <div className="flex items-center gap-3 sm:justify-end">
+                        <span className="font-mono text-sm font-black text-[#2b2a16]">
+                          ৳{Number(order.total || 0).toLocaleString()}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={payingOrderId === order.orderId}
+                          onClick={() => void handlePayWithStripe(order)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d] disabled:opacity-50"
+                        >
+                          {payingOrderId === order.orderId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CreditCard className="h-3.5 w-3.5" />
+                          )}
+                          <span>{payingOrderId === order.orderId ? 'Redirecting...' : 'Pay with Stripe'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {tab === 'overview' && (
               <div className="space-y-6">
-                <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
                     <div className="flex items-center justify-between text-[#556B2F]">
                       <span className="font-mono text-[10px] font-bold uppercase">Total Orders</span>
@@ -832,13 +960,15 @@ export default function CustomerDashboardPage() {
                   <div className="rounded-2xl border border-[#394d22]/15 bg-[#fef9ec]/85 p-5">
                     <div className="flex items-center justify-between text-[#92400e]">
                       <span className="font-mono text-[10px] font-bold uppercase">
-                        Pending Approval
+                        Pending / Pay Now
                       </span>
                       <Hourglass className="h-4 w-4" />
                     </div>
-                    <p className="mt-2 text-3xl font-black text-[#92400e]">{stats.pending}</p>
+                    <p className="mt-2 text-3xl font-black text-[#92400e]">
+                      {stats.pending + stats.awaitingPayment}
+                    </p>
                     <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">
-                      {stats.active} approved / in transit
+                      {stats.awaitingPayment} approved · {stats.active} in transit
                     </p>
                   </div>
 
@@ -849,17 +979,6 @@ export default function CustomerDashboardPage() {
                     </div>
                     <p className="mt-2 text-3xl font-black text-[#394d22]">{stats.delivered}</p>
                     <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">Delivered crates</p>
-                  </div>
-
-                  <div className="rounded-2xl border border-[#394d22]/15 bg-[#fef2f2]/80 p-5">
-                    <div className="flex items-center justify-between text-[#9b2c2c]">
-                      <span className="font-mono text-[10px] font-bold uppercase">Refunds</span>
-                      <RotateCcw className="h-4 w-4" />
-                    </div>
-                    <p className="mt-2 text-3xl font-black text-[#9b2c2c]">{refunds.length}</p>
-                    <p className="mt-1 font-mono text-[10px] text-[#2b2a16]/55">
-                      ৳{stats.refundedAmount.toLocaleString()} refunded
-                    </p>
                   </div>
                 </div>
 
@@ -963,7 +1082,7 @@ export default function CustomerDashboardPage() {
                                   {order.paymentStatus || 'unpaid'}
                                 </p>
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span
                                   className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${statusPill(
                                     info.key
@@ -971,6 +1090,16 @@ export default function CustomerDashboardPage() {
                                 >
                                   {info.label}
                                 </span>
+                                {info.key === 'awaiting_payment' && (
+                                  <button
+                                    type="button"
+                                    disabled={payingOrderId === order.orderId}
+                                    onClick={() => void handlePayWithStripe(order)}
+                                    className="cursor-pointer rounded-xl bg-[#556B2F] px-2.5 py-1 font-mono text-[10px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d] disabled:opacity-50"
+                                  >
+                                    Pay
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setSelectedOrder(order)}
@@ -1017,8 +1146,9 @@ export default function CustomerDashboardPage() {
                     {(
                       [
                         ['all', 'All'],
+                        ['awaiting_payment', `Pay Now (${stats.awaitingPayment})`],
                         ['pending', 'Pending'],
-                        ['active', 'Approved / Transit'],
+                        ['active', 'In Transit'],
                         ['delivered', 'Delivered'],
                         ['cancelled', 'Cancelled / Denied'],
                       ] as const
@@ -1104,6 +1234,21 @@ export default function CustomerDashboardPage() {
                             <span className="mr-1 font-mono text-sm font-black">
                               ৳{order.total?.toLocaleString()}
                             </span>
+                            {info.key === 'awaiting_payment' && (
+                              <button
+                                type="button"
+                                disabled={payingOrderId === order.orderId}
+                                onClick={() => void handlePayWithStripe(order)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-[#556B2F] px-3 py-1.5 font-mono text-[10px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d] disabled:opacity-50"
+                              >
+                                {payingOrderId === order.orderId ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <CreditCard className="h-3 w-3" />
+                                )}
+                                Pay with Stripe
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setSelectedOrder(order)}
@@ -1206,46 +1351,6 @@ export default function CustomerDashboardPage() {
                 )}
               </div>
             )}
-
-            {tab === 'refunds' && (
-              <div className="space-y-3 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
-                {loadingTxns ? (
-                  <div className="flex items-center justify-center gap-2 py-16 text-xs text-[#556B2F]">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading your refunds...</span>
-                  </div>
-                ) : refunds.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-14 text-center">
-                    <p className="text-sm font-bold">No refunds issued on your account.</p>
-                  </div>
-                ) : (
-                  refunds.map((ref) => (
-                    <div
-                      key={ref._id || ref.transactionId}
-                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[#9b2c2c]/25 bg-[#fef2f2]/55 p-4 sm:flex-row sm:items-center"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-black text-[#9b2c2c]">
-                            {ref.transactionId}
-                          </span>
-                          <span className="rounded-full bg-[#FFFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#394d22]">
-                            Order {ref.orderId}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#2b2a16]/70">
-                          Refunded {formatDate(ref.paidAt || ref.createdAt)} ·{' '}
-                          {ref.paymentMethod.toUpperCase()}
-                        </p>
-                      </div>
-                      <span className="font-mono text-sm font-black text-[#9b2c2c]">
-                        ৳{Number(ref.amount || 0).toLocaleString()}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
           </section>
         </div>
       </div>
@@ -1289,7 +1394,7 @@ export default function CustomerDashboardPage() {
                   <strong>Store:</strong> {selectedOrder.storeName || 'GreenBasket Flagship'}
                 </p>
                 <p>
-                  <strong>Approval:</strong> {selectedOrder.approvalStatus || 'pending'}
+                  <strong>Status:</strong> {normalizeOrderStatus(selectedOrder, now).label}
                 </p>
                 {selectedOrder.rejectionReason && (
                   <p className="text-[#9b2c2c]">
@@ -1303,11 +1408,6 @@ export default function CustomerDashboardPage() {
                   <strong>Payment:</strong> {(selectedOrder.paymentMethod || 'cod').toUpperCase()} ·{' '}
                   {selectedOrder.paymentStatus || 'unpaid'}
                 </p>
-                {selectedOrder.refundId && (
-                  <p className="font-mono text-[11px] text-[#9b2c2c]">
-                    <strong>Refund ID:</strong> {selectedOrder.refundId}
-                  </p>
-                )}
               </div>
 
               <div className="space-y-1.5 rounded-2xl border border-[#394d22]/15 bg-[#eef3e2]/65 p-3.5 text-xs">
@@ -1328,6 +1428,21 @@ export default function CustomerDashboardPage() {
               </div>
 
               <div className="flex flex-wrap justify-end gap-2">
+                {isOrderApprovedAwaitingPayment(selectedOrder) && (
+                  <button
+                    type="button"
+                    disabled={payingOrderId === selectedOrder.orderId}
+                    onClick={() => void handlePayWithStripe(selectedOrder)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d] disabled:opacity-50"
+                  >
+                    {payingOrderId === selectedOrder.orderId ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CreditCard className="h-3.5 w-3.5" />
+                    )}
+                    Pay with Stripe
+                  </button>
+                )}
                 <Link
                   href="/orders"
                   className="rounded-xl border border-[#394d22]/25 bg-[#eef3e2] px-4 py-2 font-mono text-[11px] font-bold text-[#394d22] uppercase"

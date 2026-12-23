@@ -12,6 +12,10 @@ interface OrderTrackerProps {
   destination: LatLngTuple;
   onProgressComplete?: () => void;
   initialProgress?: number;
+  orderStatus?: string;
+  approvalStatus?: string;
+  paymentMethod?: string;
+  paymentStatus?: string;
 }
 
 const DEFAULT_ORIGIN: LatLngTuple = [24.3636, 88.6084];
@@ -39,7 +43,28 @@ export default function OrderTracker({
   destination,
   onProgressComplete,
   initialProgress = 0,
+  orderStatus = 'pending',
+  approvalStatus = 'pending',
+  paymentMethod = 'cod',
+  paymentStatus = 'unpaid',
 }: OrderTrackerProps) {
+  const normalizedStatus = String(orderStatus || 'pending').toLowerCase().trim();
+  const normalizedApproval = String(approvalStatus || 'pending').toLowerCase().trim();
+  const normalizedPayMethod = String(paymentMethod || 'cod').toLowerCase().trim();
+  const normalizedPayStatus = String(paymentStatus || 'unpaid').toLowerCase().trim();
+
+  const isPendingApproval =
+    normalizedStatus === 'pending' || normalizedApproval === 'pending';
+  const isDisapproved =
+    normalizedStatus === 'disapproved' || normalizedApproval === 'disapproved';
+  const isCancelled = normalizedStatus === 'cancelled' || normalizedStatus === 'canceled';
+  const isAwaitingPayment =
+    normalizedApproval === 'approved' &&
+    normalizedPayMethod === 'stripe' &&
+    normalizedPayStatus !== 'paid';
+
+  const isFrozen = isPendingApproval || isDisapproved || isCancelled || isAwaitingPayment;
+
   const safeOrigin: LatLngTuple = isValidCoord(origin) ? origin : DEFAULT_ORIGIN;
   const safeDestination: LatLngTuple = isValidCoord(destination) ? destination : safeOrigin;
 
@@ -62,15 +87,19 @@ export default function OrderTracker({
 
   const [route, setRoute] = useState<LatLngTuple[]>([]);
   const [progress, setProgress] = useState<number>(
-    Math.max(0, Math.min(100, Number(initialProgress) || 0))
+    isFrozen ? 0 : Math.max(0, Math.min(100, Number(initialProgress) || 0))
   );
   const [error, setError] = useState(false);
 
-  // Sync initialProgress only when the order/initial value changes meaningfully
   useEffect(() => {
+    if (isFrozen) {
+      setProgress(0);
+      completedRef.current = false;
+      return;
+    }
     const clamped = Math.max(0, Math.min(100, Number(initialProgress) || 0));
-    setProgress((prev) => (clamped > prev ? clamped : prev));
-  }, [initialProgress]);
+    setProgress(clamped);
+  }, [initialProgress, isFrozen]);
 
   const fetchRoute = useCallback(async () => {
     if (safeDestination[0] === safeOrigin[0] && safeDestination[1] === safeOrigin[1]) {
@@ -104,7 +133,6 @@ export default function OrderTracker({
     void fetchRoute();
   }, [fetchRoute]);
 
-  // Initialize Leaflet map once per mount and tear down cleanly
   useEffect(() => {
     const container = mapContainerRef.current;
     if (!container) return;
@@ -146,7 +174,7 @@ export default function OrderTracker({
     });
 
     const riderIcon = L.divIcon({
-      html: `<div class="relative flex items-center justify-center"><div class="absolute inset-0 animate-ping rounded-full bg-[#556B2F]/35 scale-125"></div><div style="font-size: 24px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🛵</div></div>`,
+      html: `<div class="relative flex items-center justify-center"><div style="font-size: 24px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.18));">🛵</div></div>`,
       className: 'bg-transparent',
       iconSize: [30, 30],
       iconAnchor: [15, 15],
@@ -178,7 +206,6 @@ export default function OrderTracker({
     doneLineRef.current = doneLine;
     todoLineRef.current = todoLine;
 
-    // Ensure proper sizing inside flex/grid panels
     const timer = window.setTimeout(() => {
       map.invalidateSize();
     }, 50);
@@ -200,8 +227,8 @@ export default function OrderTracker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Advance delivery progress smoothly
   useEffect(() => {
+    if (isFrozen) return;
     if (progress >= 100) {
       if (!completedRef.current) {
         completedRef.current = true;
@@ -219,10 +246,10 @@ export default function OrderTracker({
     }, 150);
 
     return () => window.clearInterval(interval);
-  }, [route.length, progress]);
+  }, [route.length, progress, isFrozen]);
 
   const currentPos = useMemo((): LatLngTuple => {
-    if (route.length === 0) return safeOrigin;
+    if (isFrozen || route.length === 0) return safeOrigin;
     if (progress >= 100) return safeDestination;
 
     const totalSegments = route.length - 1;
@@ -241,9 +268,8 @@ export default function OrderTracker({
       start[0] + (end[0] - start[0]) * fraction,
       start[1] + (end[1] - start[1]) * fraction,
     ];
-  }, [route, progress, safeDestination, safeOrigin]);
+  }, [route, progress, safeDestination, safeOrigin, isFrozen]);
 
-  // Update markers, polylines, and bounds imperatively
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -272,6 +298,24 @@ export default function OrderTracker({
     }
   }, [route, progress, currentPos, safeOrigin, safeDestination]);
 
+  const badgeLabel = isPendingApproval
+    ? 'Pending Approval'
+    : isAwaitingPayment
+      ? 'Pay to Dispatch'
+      : isDisapproved
+        ? 'Disapproved'
+        : isCancelled
+          ? 'Cancelled'
+          : error
+            ? 'Offline Mode'
+            : 'Live Tracking';
+
+  const statusSubtitle = isPendingApproval
+    ? 'Awaiting Manager Approval'
+    : isAwaitingPayment
+      ? 'Approved — Awaiting Stripe Payment'
+      : 'GreenBasket Route';
+
   return (
     <div className="w-full space-y-3 font-sans">
       <div className="relative z-0 h-[220px] w-full overflow-hidden rounded-2xl border-2 border-[#394d22]/30 bg-[#eef3e2] shadow-sm">
@@ -281,11 +325,15 @@ export default function OrderTracker({
           <div className="flex items-center gap-1.5 rounded-xl border border-[#394d22]/25 bg-[#FFFDF5]/95 px-2.5 py-1 shadow-sm backdrop-blur-md">
             <div
               className={`h-2 w-2 rounded-full ${
-                error ? 'bg-[#de5b2d]' : 'animate-pulse bg-[#556B2F]'
+                isPendingApproval || isAwaitingPayment
+                  ? 'bg-[#b45309]'
+                  : isDisapproved || isCancelled || error
+                    ? 'bg-[#9b2c2c]'
+                    : 'animate-pulse bg-[#556B2F]'
               }`}
             />
             <span className="font-mono text-[9px] font-bold tracking-wider text-[#394d22] uppercase">
-              {error ? 'Offline Mode' : 'Live Tracking'}
+              {badgeLabel}
             </span>
           </div>
         </div>
@@ -295,7 +343,7 @@ export default function OrderTracker({
         <div className="mb-2.5 flex items-end justify-between">
           <div className="space-y-0.5">
             <span className="block font-mono text-[10px] font-bold tracking-wider text-[#de5b2d] uppercase">
-              GreenBasket Route
+              {statusSubtitle}
             </span>
             <p className="max-w-[200px] truncate text-xs font-medium text-[#2b2a16]/80">
               {address || 'Locating delivery address...'}

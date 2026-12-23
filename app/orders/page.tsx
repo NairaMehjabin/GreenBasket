@@ -14,6 +14,7 @@ import {
   Sparkles,
   Loader2,
   XCircle,
+  CreditCard,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import RiderChat from '../components/RiderChat';
@@ -63,6 +64,8 @@ interface Order {
   total: number;
   paymentMethod?: 'cod' | 'stripe' | 'sslcommerz';
   paymentStatus?: 'unpaid' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+  approvalStatus?: 'pending' | 'approved' | 'disapproved';
+  rejectionReason?: string;
   orderStatus?: string;
   status?: string;
   riderProgress?: number;
@@ -80,16 +83,76 @@ interface ActiveSessionUser {
 
 function normalizeStatus(order: Order, now: number): {
   label: string;
+  isPendingApproval: boolean;
+  isAwaitingPayment: boolean;
+  isDisapproved: boolean;
   isDelivered: boolean;
   isCancelled: boolean;
   progress: number;
 } {
   const raw = (order.orderStatus || order.status || 'pending').toLowerCase().trim();
-  if (raw === 'cancelled' || raw === 'canceled') {
-    return { label: 'Cancelled', isDelivered: false, isCancelled: true, progress: 0 };
+  const approval = (order.approvalStatus || '').toLowerCase().trim();
+  const payMethod = (order.paymentMethod || 'cod').toLowerCase().trim();
+  const payStatus = (order.paymentStatus || 'unpaid').toLowerCase().trim();
+
+  if (raw === 'disapproved' || approval === 'disapproved') {
+    return {
+      label: 'Disapproved',
+      isPendingApproval: false,
+      isAwaitingPayment: false,
+      isDisapproved: true,
+      isDelivered: false,
+      isCancelled: true,
+      progress: 0,
+    };
   }
+
+  if (raw === 'cancelled' || raw === 'canceled') {
+    return {
+      label: 'Cancelled',
+      isPendingApproval: false,
+      isAwaitingPayment: false,
+      isDisapproved: false,
+      isDelivered: false,
+      isCancelled: true,
+      progress: 0,
+    };
+  }
+
+  if (raw === 'pending' || approval === 'pending') {
+    return {
+      label: 'Pending Approval',
+      isPendingApproval: true,
+      isAwaitingPayment: false,
+      isDisapproved: false,
+      isDelivered: false,
+      isCancelled: false,
+      progress: 0,
+    };
+  }
+
+  if (approval === 'approved' && payMethod === 'stripe' && payStatus !== 'paid') {
+    return {
+      label: 'Approved · Pay to Dispatch',
+      isPendingApproval: false,
+      isAwaitingPayment: true,
+      isDisapproved: false,
+      isDelivered: false,
+      isCancelled: false,
+      progress: 0,
+    };
+  }
+
   if (raw === 'delivered' || raw === 'completed') {
-    return { label: 'Delivered', isDelivered: true, isCancelled: false, progress: 100 };
+    return {
+      label: 'Delivered',
+      isPendingApproval: false,
+      isAwaitingPayment: false,
+      isDisapproved: false,
+      isDelivered: true,
+      isCancelled: false,
+      progress: 100,
+    };
   }
 
   const backendProgress = typeof order.riderProgress === 'number' ? order.riderProgress : 0;
@@ -98,11 +161,19 @@ function normalizeStatus(order: Order, now: number): {
   const progress = Math.max(backendProgress, elapsedProgress);
 
   if (progress >= 100) {
-    return { label: 'Delivered', isDelivered: true, isCancelled: false, progress: 100 };
+    return {
+      label: 'Delivered',
+      isPendingApproval: false,
+      isAwaitingPayment: false,
+      isDisapproved: false,
+      isDelivered: true,
+      isCancelled: false,
+      progress: 100,
+    };
   }
 
   const labelMap: Record<string, string> = {
-    pending: 'Pending',
+    approved: 'Approved',
     confirmed: 'Confirmed',
     preparing: 'Preparing',
     ready_for_delivery: 'Ready for Delivery',
@@ -111,6 +182,9 @@ function normalizeStatus(order: Order, now: number): {
 
   return {
     label: labelMap[raw] || 'In Transit',
+    isPendingApproval: false,
+    isAwaitingPayment: false,
+    isDisapproved: false,
     isDelivered: false,
     isCancelled: false,
     progress,
@@ -125,7 +199,9 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
   onDelete,
   onCancelOrder,
   onDeliveryComplete,
+  onPayStripe,
   cancellingId,
+  payingOrderId,
 }: {
   order: Order;
   now: number;
@@ -134,7 +210,9 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
   onDelete: (orderId: string, canHide: boolean) => void;
   onCancelOrder: (order: Order) => void;
   onDeliveryComplete: (order: Order) => void;
+  onPayStripe: (order: Order) => void;
   cancellingId: string | null;
+  payingOrderId: string | null;
 }) {
   const statusInfo = normalizeStatus(order, now);
   const canHide = statusInfo.isDelivered || statusInfo.isCancelled;
@@ -145,21 +223,42 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
     rawStatus !== 'out_for_delivery' &&
     rawStatus !== 'completed';
 
+  const effectiveApprovalStatus = statusInfo.isPendingApproval
+    ? 'pending'
+    : statusInfo.isDisapproved
+      ? 'disapproved'
+      : order.approvalStatus || 'approved';
+
   const chatContext = useMemo(
     () => ({
       orderId: order.orderId,
       address: order.address,
       items: order.items,
       status: statusInfo.label,
+      approvalStatus: effectiveApprovalStatus,
+      paymentMethod: order.paymentMethod || 'cod',
+      paymentStatus: order.paymentStatus || 'unpaid',
+      riderProgress: statusInfo.progress,
     }),
-    [order.orderId, order.address, order.items, statusInfo.label]
+    [
+      order.orderId,
+      order.address,
+      order.items,
+      order.paymentMethod,
+      order.paymentStatus,
+      statusInfo.label,
+      statusInfo.progress,
+      effectiveApprovalStatus,
+    ]
   );
 
   const badgeClass = statusInfo.isCancelled
     ? 'border-[#de5b2d]/40 bg-[#fef2f2] text-[#9b2c2c]'
-    : statusInfo.isDelivered
-      ? 'border-[#556B2F]/35 bg-[#eef3e2] text-[#394d22]'
-      : 'border-[#de5b2d]/30 bg-[#FFFDF5] text-[#de5b2d]';
+    : statusInfo.isPendingApproval || statusInfo.isAwaitingPayment
+      ? 'border-[#b45309]/35 bg-[#fef9ec] text-[#92400e]'
+      : statusInfo.isDelivered
+        ? 'border-[#556B2F]/35 bg-[#eef3e2] text-[#394d22]'
+        : 'border-[#de5b2d]/30 bg-[#FFFDF5] text-[#de5b2d]';
 
   const orderKey = order._id || order.orderId;
   const destination: [number, number] =
@@ -196,6 +295,21 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {statusInfo.isAwaitingPayment && (
+                <button
+                  type="button"
+                  disabled={payingOrderId === order.orderId}
+                  onClick={() => onPayStripe(order)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border-2 border-[#394d22] bg-[#556B2F] px-3 py-1.5 font-mono text-[10px] font-bold text-[#FFFDF5] uppercase transition-all hover:bg-[#de5b2d] disabled:opacity-50"
+                >
+                  {payingOrderId === order.orderId ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <CreditCard size={12} />
+                  )}
+                  <span>Pay with Stripe</span>
+                </button>
+              )}
               {canCancel && (
                 <button
                   type="button"
@@ -242,6 +356,12 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
             </div>
           </div>
 
+          {order.rejectionReason && statusInfo.isDisapproved && (
+            <div className="mb-4 rounded-2xl border border-[#9b2c2c]/25 bg-[#fef2f2] px-4 py-2.5 text-xs text-[#9b2c2c]">
+              <strong>Reason:</strong> {order.rejectionReason}
+            </div>
+          )}
+
           <div className="mb-4 space-y-2 rounded-2xl border border-[#394d22]/15 bg-[#eef3e2] p-4">
             {order.items?.map((item, i) => (
               <div
@@ -269,6 +389,10 @@ const OrderHistoryItem = memo(function OrderHistoryItem({
                 origin={order.origin}
                 destination={destination}
                 initialProgress={statusInfo.progress}
+                orderStatus={rawStatus}
+                approvalStatus={effectiveApprovalStatus}
+                paymentMethod={order.paymentMethod}
+                paymentStatus={order.paymentStatus}
                 onProgressComplete={() => onDeliveryComplete(order)}
               />
               <RiderChat orderContext={chatContext} />
@@ -310,6 +434,13 @@ export default function OrderHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [activeMaps, setActiveMaps] = useState<Record<string, boolean>>({});
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
   const [now, setNow] = useState<number>(0);
   const completedOrdersRef = useRef<Set<string>>(new Set());
   const verifiedReturnRef = useRef<string | null>(null);
@@ -429,9 +560,9 @@ export default function OrderHistoryPage() {
 
   useEffect(() => {
     setNow(Date.now());
-    fetchOrders();
+    void fetchOrders();
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    const onOrderPlaced = () => fetchOrders();
+    const onOrderPlaced = () => void fetchOrders();
 
     window.addEventListener('greenbasket_order_placed', onOrderPlaced);
     window.addEventListener('chirp_order_placed', onOrderPlaced);
@@ -468,22 +599,51 @@ export default function OrderHistoryPage() {
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data?.status === 'paid') {
-            toast.success(`Payment confirmed for ${returnedOrderId}.`);
+            toast.success(`Payment confirmed for ${returnedOrderId}. Rider dispatch unlocked!`);
           }
-          fetchOrders();
+          void fetchOrders();
         })
-        .catch(() => fetchOrders())
+        .catch(() => void fetchOrders())
         .finally(() => router.replace('/orders'));
     }
   }, [activeUser, fetchOrders, router]);
+
+  const handlePayStripe = useCallback(async (order: Order) => {
+    setPayingOrderId(order.orderId);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/transactions/stripe/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderId: order.orderId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.checkoutUrl) {
+        toast.error(data?.message || 'Could not start Stripe checkout.');
+        return;
+      }
+      window.location.href = data.checkoutUrl;
+    } catch {
+      toast.error('Network error while starting Stripe checkout.');
+    } finally {
+      setPayingOrderId(null);
+    }
+  }, []);
 
   const handleDeliveryComplete = useCallback(async (order: Order) => {
     const key = order._id || order.orderId;
     if (!key || completedOrdersRef.current.has(key)) return;
 
     const currentStatus = (order.orderStatus || order.status || '').toLowerCase().trim();
-    if (currentStatus === 'delivered' || currentStatus === 'cancelled') {
-      completedOrdersRef.current.add(key);
+    const approval = (order.approvalStatus || '').toLowerCase().trim();
+    if (
+      currentStatus === 'pending' ||
+      approval === 'pending' ||
+      currentStatus === 'approved' ||
+      currentStatus === 'disapproved' ||
+      currentStatus === 'delivered' ||
+      currentStatus === 'cancelled'
+    ) {
       return;
     }
 
@@ -509,12 +669,12 @@ export default function OrderHistoryPage() {
         window.dispatchEvent(new Event('greenbasket_order_updated'));
       }
     } catch {
-      // Keep optimistic UI state; dashboard also normalizes progress >= 100
+      // Keep optimistic UI state
     }
   }, []);
 
   const handleCancelOrder = useCallback(
-    async (order: Order) => {
+    (order: Order) => {
       const currentStatus = normalizeStatus(order, now || Date.now());
       if (currentStatus.isDelivered || currentStatus.isCancelled) {
         toast.error('Delivered or cancelled orders cannot be cancelled.');
@@ -523,27 +683,36 @@ export default function OrderHistoryPage() {
 
       const targetId = order._id || order.orderId;
       if (!targetId) return;
-      if (!window.confirm(`Cancel order ${order.orderId}?`)) return;
 
-      setCancellingId(targetId);
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/orders/${encodeURIComponent(targetId)}/cancel`, {
-          method: 'PATCH',
-          credentials: 'include',
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.success) {
-          toast.error(data?.message || 'Could not cancel this order.');
-          return;
-        }
-        toast.success(`Order ${order.orderId} cancelled.`);
-        window.dispatchEvent(new Event('greenbasket_order_updated'));
-        await fetchOrders();
-      } catch {
-        toast.error('Network error while cancelling order.');
-      } finally {
-        setCancellingId(null);
-      }
+      setConfirmModal({
+        open: true,
+        title: 'Cancel Order',
+        message: `Cancel order ${order.orderId}? Stock will be restored if it has not been dispatched.`,
+        onConfirm: async () => {
+          setCancellingId(targetId);
+          try {
+            const res = await fetch(
+              `${API_BASE_URL}/api/orders/${encodeURIComponent(targetId)}/cancel`,
+              {
+                method: 'PATCH',
+                credentials: 'include',
+              }
+            );
+            const data = await res.json();
+            if (!res.ok || !data?.success) {
+              toast.error(data?.message || 'Could not cancel this order.');
+              return;
+            }
+            toast.success(`Order ${order.orderId} cancelled.`);
+            window.dispatchEvent(new Event('greenbasket_order_updated'));
+            await fetchOrders();
+          } catch {
+            toast.error('Network error while cancelling order.');
+          } finally {
+            setCancellingId(null);
+          }
+        },
+      });
     },
     [fetchOrders, now]
   );
@@ -551,21 +720,25 @@ export default function OrderHistoryPage() {
   const deleteOrderLocally = useCallback(
     (orderId: string, canHide: boolean) => {
       if (!canHide) {
-        toast.error('Active delivery in progress. Cancel or wait for delivery first.');
+        toast.error('Order is still pending or active. Cancel or wait for delivery first.');
         return;
       }
-      if (!window.confirm('Hide this order from your view? It stays in your GreenBasket record.')) {
-        return;
-      }
-      setClearedOrderIds((prev) => {
-        const next = prev.includes(orderId) ? prev : [...prev, orderId];
-        if (userIdentifier) {
-          window.localStorage.setItem(
-            `greenbasket_cleared_orders_${userIdentifier}`,
-            JSON.stringify(next)
-          );
-        }
-        return next;
+      setConfirmModal({
+        open: true,
+        title: 'Hide Order',
+        message: 'Hide this order from your view? It stays in your GreenBasket record.',
+        onConfirm: () => {
+          setClearedOrderIds((prev) => {
+            const next = prev.includes(orderId) ? prev : [...prev, orderId];
+            if (userIdentifier) {
+              window.localStorage.setItem(
+                `greenbasket_cleared_orders_${userIdentifier}`,
+                JSON.stringify(next)
+              );
+            }
+            return next;
+          });
+        },
       });
     },
     [userIdentifier]
@@ -586,20 +759,77 @@ export default function OrderHistoryPage() {
       return;
     }
 
-    if (!window.confirm('Clear delivered and cancelled orders from view?')) return;
-
-    const next = Array.from(new Set([...clearedOrderIds, ...finishedIds]));
-    setClearedOrderIds(next);
-    if (userIdentifier) {
-      window.localStorage.setItem(
-        `greenbasket_cleared_orders_${userIdentifier}`,
-        JSON.stringify(next)
-      );
-    }
+    setConfirmModal({
+      open: true,
+      title: 'Clear Past Orders',
+      message: 'Clear delivered and cancelled orders from view?',
+      onConfirm: () => {
+        const next = Array.from(new Set([...clearedOrderIds, ...finishedIds]));
+        setClearedOrderIds(next);
+        if (userIdentifier) {
+          window.localStorage.setItem(
+            `greenbasket_cleared_orders_${userIdentifier}`,
+            JSON.stringify(next)
+          );
+        }
+      },
+    });
   };
 
   return (
     <div className="min-h-screen bg-[#FFFDF5] p-6 pt-32 pb-32 font-sans text-[#2b2a16] sm:pt-36">
+      <AnimatePresence>
+        {confirmModal?.open && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setConfirmModal(null)}
+            className="fixed inset-0 z-[10010] flex items-center justify-center bg-[#2b2a16]/55 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm space-y-4 rounded-3xl border-[3px] border-[#394d22] bg-[#FFFDF5] p-6 font-serif shadow-[6px_6px_0px_0px_#394d22]"
+            >
+              <div>
+                <span className="font-mono text-[10px] font-bold tracking-wider text-[#556B2F] uppercase">
+                  GreenBasket Confirm
+                </span>
+                <h3 className="mt-0.5 text-lg font-black text-[#2b2a16]">{confirmModal.title}</h3>
+                <p className="mt-1 font-sans text-xs leading-relaxed text-[#2b2a16]/80">
+                  {confirmModal.message}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal(null)}
+                  className="cursor-pointer rounded-xl border-2 border-[#394d22]/30 bg-[#eef3e2] px-4 py-2 font-mono text-[11px] font-bold text-[#394d22] uppercase"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const action = confirmModal.onConfirm;
+                    setConfirmModal(null);
+                    void action();
+                  }}
+                  className="cursor-pointer rounded-xl bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d]"
+                >
+                  Confirm
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="mx-auto max-w-2xl space-y-8">
         <header className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-[#394d22]/20 pb-4">
           <div>
@@ -688,7 +918,9 @@ export default function OrderHistoryPage() {
                     onDelete={deleteOrderLocally}
                     onCancelOrder={handleCancelOrder}
                     onDeliveryComplete={handleDeliveryComplete}
+                    onPayStripe={handlePayStripe}
                     cancellingId={cancellingId}
+                    payingOrderId={payingOrderId}
                   />
                 ))}
               </AnimatePresence>

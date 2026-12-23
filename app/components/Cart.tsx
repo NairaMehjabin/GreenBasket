@@ -10,12 +10,14 @@ import {
   Plus,
   X,
   MapPin,
+  Phone,
   Loader2,
   Search,
   Zap,
   Eraser,
   AlertTriangle,
   Navigation,
+  CheckCircle2,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { authClient } from '@/lib/authClient';
@@ -34,6 +36,10 @@ export interface OrderTrackerProps {
   address: string;
   destination: [number, number];
   initialProgress: number;
+  orderStatus?: string;
+  approvalStatus?: string;
+  paymentMethod?: string;
+  paymentStatus?: string;
 }
 
 const OrderTracker = dynamic<OrderTrackerProps>(() => import('./OrderTracker'), {
@@ -67,6 +73,10 @@ export interface ActiveDeliveryTracker {
   progress: number;
   riderName?: string;
   status?: string;
+  orderStatus?: string;
+  approvalStatus?: string;
+  paymentMethod?: string;
+  paymentStatus?: string;
 }
 
 interface CartProps {
@@ -82,6 +92,15 @@ interface CartProps {
   userEmail?: string;
   userName?: string;
   activeDelivery?: ActiveDeliveryTracker | null;
+}
+
+interface CartModalState {
+  open: boolean;
+  tone: 'info' | 'success' | 'warning';
+  title: string;
+  message: string;
+  orderId?: string;
+  canPayStripe?: boolean;
 }
 
 function FloatingMemo({
@@ -275,6 +294,8 @@ export default function Cart({
 }: CartProps) {
   const { data: sessionData } = authClient.useSession();
   const [fetchedUser, setFetchedUser] = useState<NavbarUser | null>(null);
+  const [customerNameInput, setCustomerNameInput] = useState('');
+  const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [coords, setCoords] = useState<[number, number] | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -282,6 +303,12 @@ export default function Cart({
   const [isErrorShake, setIsErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'stripe'>('cod');
+  const [modal, setModal] = useState<CartModalState>({
+    open: false,
+    tone: 'info',
+    title: '',
+    message: '',
+  });
 
   useEffect(() => {
     setMounted(true);
@@ -313,7 +340,15 @@ export default function Cart({
   const activeEmail = userEmail || fetchedUser?.email || sessionData?.user?.email;
   const activeUserId = userId || sessionData?.user?.id;
   const activeUserName =
-    userName || fetchedUser?.name || sessionData?.user?.name || 'GreenBasket Customer';
+    customerNameInput.trim() ||
+    userName ||
+    fetchedUser?.name ||
+    sessionData?.user?.name ||
+    'GreenBasket Customer';
+
+  const normalizedPhone = phone.trim();
+  const phoneDigits = normalizedPhone.replace(/\D/g, '');
+  const isCheckoutReady = Boolean(coords && address && phoneDigits.length >= 7);
 
   const handleManualQtyChange = (id: string, val: string, currentQty: number) => {
     setTempQty((prev) => ({ ...prev, [id]: val }));
@@ -347,21 +382,58 @@ export default function Cart({
       // Ignore storage errors
     }
     setTempQty({});
+    setPhone('');
     setAddress('');
     setCoords(null);
     onClose();
     window.dispatchEvent(new Event(CART_UPDATED_EVENT));
   };
 
+  const startStripeCheckout = async (orderId: string) => {
+    setIsSubmitting(true);
+    try {
+      const checkoutRes = await fetch(`${API_BASE_URL}/api/transactions/stripe/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderId }),
+      });
+      const checkoutData = await checkoutRes.json().catch(() => null);
+
+      if (checkoutRes.ok && checkoutData?.checkoutUrl) {
+        window.location.href = checkoutData.checkoutUrl;
+        return;
+      }
+
+      setModal({
+        open: true,
+        tone: 'info',
+        title: 'Pending Approval — Pay After Approval',
+        message:
+          checkoutData?.message ||
+          `Order ${orderId} is saved as pending. Once approved by a manager, complete Stripe payment from /orders—the rider starts only after payment.`,
+        orderId,
+        canPayStripe: true,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleCheckout = async () => {
-    if (!coords || !address || items.length === 0) {
+    if (!isCheckoutReady || items.length === 0) {
       setIsErrorShake(true);
       setTimeout(() => setIsErrorShake(false), 500);
       return;
     }
 
     if (!activeEmail) {
-      alert('Please sign in first to place a GreenBasket order.');
+      setModal({
+        open: true,
+        tone: 'warning',
+        title: 'Sign In Required',
+        message: 'Please sign in first to place a GreenBasket order.',
+      });
       return;
     }
 
@@ -382,6 +454,8 @@ export default function Cart({
         userId: activeUserId || undefined,
         userEmail: activeEmail,
         userName: activeUserName,
+        customerName: activeUserName,
+        customerPhone: normalizedPhone,
         items: formattedItems,
         subtotal: total,
         deliveryFee: DELIVERY_FEE,
@@ -401,36 +475,39 @@ export default function Cart({
       const data = await response.json();
 
       if (!response.ok || !data?.success || !data?.order?.orderId) {
-        alert(data?.message || 'Failed to place order.');
-        return;
-      }
-
-      if (paymentMethod === 'stripe') {
-        const checkoutRes = await fetch(`${API_BASE_URL}/api/transactions/stripe/checkout`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ orderId: data.order.orderId }),
+        setModal({
+          open: true,
+          tone: 'warning',
+          title: 'Could Not Place Order',
+          message: data?.message || 'Failed to place order.',
         });
-        const checkoutData = await checkoutRes.json().catch(() => null);
-
-        if (!checkoutRes.ok || !checkoutData?.checkoutUrl) {
-          alert(checkoutData?.message || 'Order created, but Stripe checkout could not start.');
-          window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
-          return;
-        }
-
-        clearCartState();
-        window.location.href = checkoutData.checkoutUrl;
         return;
       }
 
+      const createdOrderId = String(data.order.orderId);
       clearCartState();
       window.dispatchEvent(new Event(ORDER_PLACED_EVENT));
-      alert('Order received! Cash on Delivery will be collected upon delivery.');
+
+      if (paymentMethod === 'stripe') {
+        await startStripeCheckout(createdOrderId);
+        return;
+      }
+
+      setModal({
+        open: true,
+        tone: 'success',
+        title: 'Order Pending Approval',
+        message: `Order ${createdOrderId} is recorded as pending. Cash on Delivery will be collected upon delivery after approval and dispatch.`,
+        orderId: createdOrderId,
+      });
     } catch (err) {
       console.error('Checkout error:', err);
-      alert('Could not reach the GreenBasket server.');
+      setModal({
+        open: true,
+        tone: 'warning',
+        title: 'Connection Issue',
+        message: 'Could not reach the GreenBasket server.',
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -444,6 +521,75 @@ export default function Cart({
     <>
       <AnimatePresence>
         {!isOpen && onOpen && <FloatingMemo items={items} total={total} onOpen={onOpen} />}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {modal.open && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setModal((m) => ({ ...m, open: false }))}
+            className="fixed inset-0 z-[10010] flex items-center justify-center bg-[#2b2a16]/55 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm space-y-4 rounded-3xl border-[3px] border-[#394d22] bg-[#FFFDF5] p-6 font-serif shadow-[6px_6px_0px_0px_#394d22]"
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border ${
+                    modal.tone === 'success'
+                      ? 'border-[#556B2F]/35 bg-[#eef3e2] text-[#394d22]'
+                      : modal.tone === 'warning'
+                        ? 'border-[#de5b2d]/35 bg-[#fef2f2] text-[#9b2c2c]'
+                        : 'border-[#394d22]/25 bg-[#eef3e2] text-[#394d22]'
+                  }`}
+                >
+                  {modal.tone === 'success' ? (
+                    <CheckCircle2 size={20} />
+                  ) : (
+                    <AlertTriangle size={20} />
+                  )}
+                </div>
+                <div>
+                  <span className="font-mono text-[10px] font-bold tracking-wider text-[#556B2F] uppercase">
+                    GreenBasket Notice
+                  </span>
+                  <h3 className="mt-0.5 text-lg font-black text-[#2b2a16]">{modal.title}</h3>
+                  <p className="mt-1 font-sans text-xs leading-relaxed text-[#2b2a16]/80">
+                    {modal.message}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2">
+                {modal.canPayStripe && modal.orderId && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void startStripeCheckout(modal.orderId!)}
+                    className="cursor-pointer rounded-xl border-2 border-[#394d22] bg-[#eef3e2] px-4 py-2 font-mono text-[11px] font-bold text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
+                  >
+                    Pay Stripe
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setModal((m) => ({ ...m, open: false }))}
+                  className="cursor-pointer rounded-xl bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d]"
+                >
+                  Got It
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
 
       <AnimatePresence>
@@ -510,6 +656,10 @@ export default function Cart({
                       address={activeDelivery.address}
                       destination={activeDelivery.destination}
                       initialProgress={activeDelivery.progress}
+                      orderStatus={activeDelivery.orderStatus}
+                      approvalStatus={activeDelivery.approvalStatus}
+                      paymentMethod={activeDelivery.paymentMethod}
+                      paymentStatus={activeDelivery.paymentStatus}
                     />
                   </div>
                 )}
@@ -609,7 +759,38 @@ export default function Cart({
               </div>
 
               {items.length > 0 && (
-                <div className="space-y-4 border-t-[3px] border-[#394d22] bg-[#eef3e2] p-6 shadow-[0_-6px_20px_rgba(57,77,34,0.08)]">
+                <div className="space-y-3.5 border-t-[3px] border-[#394d22] bg-[#eef3e2] p-6 shadow-[0_-6px_20px_rgba(57,77,34,0.08)]">
+                  <div className="space-y-1 font-serif">
+                    <label className="ml-1 font-mono text-[10px] font-black tracking-wider text-[#394d22] uppercase">
+                      Recipient Name
+                    </label>
+                    <input
+                      type="text"
+                      autoComplete="name"
+                      placeholder={userName || fetchedUser?.name || sessionData?.user?.name || 'Your name'}
+                      value={customerNameInput}
+                      onChange={(e) => setCustomerNameInput(e.target.value)}
+                      className="w-full rounded-2xl border-[2.5px] border-[#394d22] bg-[#FFFDF5] px-4 py-2.5 font-sans text-xs font-bold text-[#2b2a16] placeholder-[#394d22]/45 shadow-[3px_3px_0px_0px_#394d22] transition-all focus:border-[#de5b2d] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1 font-serif">
+                    <label className="ml-1 flex items-center gap-1 font-mono text-[10px] font-black tracking-wider text-[#394d22] uppercase">
+                      <Phone size={12} className="text-[#de5b2d]" /> Contact Number
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="e.g. +880 17XX-XXXXXX"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className={`w-full rounded-2xl border-[2.5px] border-[#394d22] bg-[#FFFDF5] px-4 py-2.5 font-sans text-xs font-bold text-[#2b2a16] placeholder-[#394d22]/45 shadow-[3px_3px_0px_0px_#394d22] transition-all focus:outline-none ${
+                        phoneDigits.length >= 7 ? 'border-[#556B2F]' : 'focus:border-[#de5b2d]'
+                      }`}
+                    />
+                  </div>
+
                   <LocationSearch
                     onSelect={(addr, lat, lon) => {
                       setAddress(addr);
@@ -661,7 +842,7 @@ export default function Cart({
                         </span>
                       </div>
                       <span className="font-mono text-[9px] font-bold tracking-tight text-[#556B2F] uppercase">
-                        {paymentMethod === 'cod' ? 'COD (On Delivery)' : 'Stripe Checkout'}
+                        {paymentMethod === 'cod' ? 'COD (On Delivery)' : 'Stripe (After Approval)'}
                       </span>
                     </div>
                   </div>
@@ -670,29 +851,29 @@ export default function Cart({
                     type="button"
                     animate={isErrorShake ? { x: [-5, 5, -5, 5, 0] } : {}}
                     onClick={handleCheckout}
-                    disabled={isSubmitting || !coords || !address}
+                    disabled={isSubmitting || !isCheckoutReady}
                     className={`flex w-full items-center justify-center gap-2 rounded-full border-[3px] border-[#394d22] py-3.5 font-mono text-[11px] font-black tracking-[0.2em] uppercase transition-all ${
-                      coords && address && !isSubmitting
+                      isCheckoutReady && !isSubmitting
                         ? 'bg-[#394d22] text-[#FFFDF5] shadow-[5px_5px_0px_0px_#de5b2d] hover:translate-y-0.5 active:translate-y-1 active:shadow-none'
                         : 'cursor-not-allowed border-[#394d22]/30 bg-[#394d22]/10 text-[#394d22]/45'
                     }`}
                   >
                     {isSubmitting ? (
                       <Loader2 className="animate-spin text-[#FFFDF5]" size={16} />
-                    ) : coords && address ? (
+                    ) : isCheckoutReady ? (
                       <Zap size={16} fill="currentColor" />
                     ) : (
                       <AlertTriangle size={16} />
                     )}
                     {isSubmitting
-                      ? paymentMethod === 'stripe'
-                        ? 'Redirecting to Stripe...'
-                        : 'Placing Order...'
-                      : coords && address
-                        ? paymentMethod === 'stripe'
-                          ? 'Pay with Stripe'
-                          : 'Place GreenBasket Order'
-                        : 'Select Address First'}
+                      ? 'Submitting Order...'
+                      : !address || !coords
+                        ? 'Select Address First'
+                        : phoneDigits.length < 7
+                          ? 'Enter Contact Number'
+                          : paymentMethod === 'stripe'
+                            ? 'Order with Stripe'
+                            : 'Place GreenBasket Order'}
                   </motion.button>
                 </div>
               )}
