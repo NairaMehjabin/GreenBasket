@@ -309,6 +309,7 @@ export default function AuthFormView({
   };
 
   const handleGoogleAuth = async () => {
+    setFeedback(null);
     setGoogleLoading(true);
     try {
       const origin =
@@ -316,16 +317,25 @@ export default function AuthFormView({
           ? window.location.origin
           : "http://localhost:3000";
       const callbackURL = `${origin}${getRoleRedirect(role, redirectParam)}`;
-      const { error } = await authClient.signIn.social({
+      const result = await authClient.signIn.social({
         provider: "google",
         callbackURL,
       });
-      if (error) {
-        reportError(error.message || "Google sign-in failed.");
+
+      if (result?.error) {
+        const msg =
+          result.error.message ||
+          result.error.statusText ||
+          "Google sign-in route was not found.";
+        reportError(
+          `${msg} Verify that app.all("/api/auth/*", betterAuthNodeHandler()) is mounted before 404 middleware on ${API_BASE}.`
+        );
         setGoogleLoading(false);
       }
-    } catch {
-      reportError("Unable to start Google sign-in.");
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Unable to start Google sign-in.";
+      reportError(message);
       setGoogleLoading(false);
     }
   };

@@ -1,6 +1,7 @@
 import GreenBasketHero from './components/GreenBasketHero';
 import OfferRibbonSlider from './components/OfferRibbonSlider';
 import HomeCatalogSections from './components/HomeCatalogSections';
+import HomeExtraSections from './components/HomeExtraSections';
 
 export default function HomePage() {
   return (
@@ -8,6 +9,7 @@ export default function HomePage() {
       <GreenBasketHero imageSrc="/assets/veggies.png" />
       <OfferRibbonSlider />
       <HomeCatalogSections />
+      <HomeExtraSections />
     </main>
   );
 }

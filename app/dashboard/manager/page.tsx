@@ -173,12 +173,12 @@ function CuteDropdown({
         onClick={() => {
           if (!disabled) setOpen((prev) => !prev);
         }}
-        className={`flex w-full items-center justify-between gap-2 rounded-2xl border-2 px-3.5 py-2 font-mono text-xs font-black transition-all ${
+        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 font-mono text-xs font-bold transition-all ${
           disabled
-            ? 'cursor-not-allowed border-[#394d22]/20 bg-[#f3efe2] text-[#2b2a16]/55'
+            ? 'cursor-not-allowed border-[#394d22]/15 bg-[#eef3e2]/55 text-[#2b2a16]/50'
             : open
-              ? 'cursor-pointer border-[#394d22] bg-[#FFFDF5] text-[#2b2a16] shadow-[3px_3px_0px_0px_#de5b2d]'
-              : 'cursor-pointer border-[#394d22]/35 bg-[#FFFDF5] text-[#2b2a16] hover:border-[#556B2F]'
+              ? 'cursor-pointer border-[#556B2F] bg-[#FFFDF5] text-[#2b2a16] ring-2 ring-[#556B2F]/20'
+              : 'cursor-pointer border-[#394d22]/20 bg-[#FFFDF5] text-[#2b2a16] hover:border-[#556B2F]/50'
         }`}
       >
         <span className="flex min-w-0 items-center gap-2 truncate">
@@ -212,9 +212,9 @@ function CuteDropdown({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className={`absolute top-[calc(100%+8px)] right-0 z-50 w-full ${menuMinWidthClass} overflow-hidden rounded-[1.5rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] shadow-[6px_6px_0px_0px_#394d22]`}
+          className={`absolute top-[calc(100%+8px)] right-0 z-50 w-full ${menuMinWidthClass} overflow-hidden rounded-3xl border border-[#394d22]/20 bg-[#FFFDF5]/95 shadow-xl backdrop-blur-md`}
         >
-          <div className="flex items-center justify-between border-b-2 border-dashed border-[#394d22]/25 bg-[#eef3e2] px-3.5 py-2 font-mono text-[10px] font-black tracking-wider text-[#556B2F] uppercase">
+          <div className="flex items-center justify-between border-b border-dashed border-[#394d22]/20 bg-[#eef3e2]/75 px-3.5 py-2 font-mono text-[10px] font-bold tracking-wider text-[#556B2F] uppercase">
             <span className="flex items-center gap-1.5">
               <Sparkles size={12} className="text-[#de5b2d]" />
               {menuHeaderTitle}
@@ -398,10 +398,10 @@ function formatDate(iso?: string) {
 
 function stockBadge(stock: number) {
   if (stock <= 0) {
-    return { label: 'Out of Stock', cls: 'border-[#9b2c2c]/30 bg-[#fef2f2] text-[#9b2c2c]' };
+    return { label: 'Out of Stock', cls: 'border-[#9b2c2c]/25 bg-[#fef2f2] text-[#9b2c2c]' };
   }
   if (stock <= 10) {
-    return { label: `Low (${stock})`, cls: 'border-[#b45309]/30 bg-[#fef9ec] text-[#92400e]' };
+    return { label: `Low (${stock})`, cls: 'border-[#b45309]/25 bg-[#fef9ec] text-[#92400e]' };
   }
   return { label: `In Stock (${stock})`, cls: 'border-[#556B2F]/30 bg-[#eef3e2] text-[#394d22]' };
 }
@@ -815,15 +815,22 @@ export default function ManagerDashboardPage() {
     }
   };
 
+  const displayName = profile?.name || 'Store Manager';
+  const displayEmail = profile?.email || 'manager@greenbasket.app';
+  const profileHref = profile?.id ? `/profile/manager/${encodeURIComponent(profile.id)}` : '/profile/manager';
+
   if (authChecked && !profile) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FFFDF5] px-4 pt-36 text-[#2b2a16]">
-        <div className="max-w-sm rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#eef3e2] p-8 text-center shadow-[6px_6px_0px_0px_#394d22]">
+        <div className="max-w-sm rounded-3xl border border-[#394d22]/20 bg-[#eef3e2]/70 p-8 text-center backdrop-blur-sm">
           <Store className="mx-auto mb-3 h-8 w-8 text-[#556B2F]" />
           <h1 className="text-xl font-black">Store Manager Sign In Required</h1>
+          <p className="mt-1.5 text-xs text-[#2b2a16]/70">
+            Manage your assigned store catalog, incoming orders, and receipts after signing in.
+          </p>
           <Link
             href="/sign-in?redirect=/dashboard/manager"
-            className="mt-5 inline-flex rounded-full border-2 border-[#394d22] bg-[#556B2F] px-5 py-2.5 font-mono text-xs font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d]"
+            className="mt-5 inline-flex rounded-full bg-[#556B2F] px-5 py-2.5 font-mono text-xs font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d]"
           >
             Go to Sign In
           </Link>
@@ -840,23 +847,31 @@ export default function ManagerDashboardPage() {
       : null;
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#FFFDF5] pt-36 pb-20 text-[#2b2a16] sm:pt-40">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          backgroundImage: 'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
-          backgroundSize: '22px 22px',
-        }}
-      />
+    <div className="relative min-h-screen overflow-x-clip bg-[#FFFDF5] pt-36 pb-16 text-[#2b2a16] sm:pt-40">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+        <div
+          style={{
+            backgroundImage: 'radial-gradient(rgba(57, 77, 34, 0.14) 1px, transparent 1px)',
+            backgroundSize: '22px 22px',
+          }}
+          className="absolute inset-0"
+        />
+        <div className="absolute -top-24 -left-24 h-80 w-80 rounded-full bg-[#eef3e2]/80 blur-3xl" />
+        <div className="absolute right-[-80px] bottom-12 h-96 w-96 rounded-full bg-[#de5b2d]/10 blur-3xl" />
+      </div>
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="mb-4 flex items-center justify-between rounded-2xl border-2 border-[#394d22] bg-[#eef3e2] px-4 py-3 shadow-[4px_4px_0px_0px_#394d22] lg:hidden">
-          <span className="font-mono text-xs font-black uppercase">Store Manager Hub</span>
+        <div className="mb-4 flex items-center justify-between rounded-2xl border border-[#394d22]/15 bg-[#eef3e2]/85 px-4 py-3 backdrop-blur-md lg:hidden">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#de5b2d]" />
+            <span className="font-mono text-xs font-bold tracking-wider uppercase">
+              Store Manager Hub
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => setSidebarOpen((s) => !s)}
-            className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#394d22] bg-[#FFFDF5] px-3 py-1.5 font-mono text-xs font-bold"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-1.5 text-xs font-semibold"
           >
             {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             <span>{sidebarOpen ? 'Close' : 'Menu'}</span>
@@ -869,17 +884,32 @@ export default function ManagerDashboardPage() {
               sidebarOpen ? 'block' : 'hidden'
             } space-y-4 lg:sticky lg:top-40 lg:col-span-3 lg:block`}
           >
-            <div className="rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-5 shadow-[6px_6px_0px_0px_#394d22]">
-              <div className="border-b-2 border-dashed border-[#394d22]/25 pb-4">
-                <p className="text-base font-black">{profile?.name || 'Store Manager'}</p>
-                <p className="truncate text-[11px] text-[#2b2a16]/65">{profile?.email}</p>
-                <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/25 bg-[#eef3e2] px-3 py-0.5 font-mono text-[10px] font-black text-[#556B2F] uppercase">
-                  <Store className="h-3 w-3 text-[#de5b2d]" />
-                  {profile?.storeName || 'GreenBasket Flagship'}
-                </span>
+            <div className="rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5 shadow-[0_6px_24px_rgba(57,77,34,0.06)] backdrop-blur-md">
+              <div className="flex items-center gap-3 border-b border-dashed border-[#394d22]/20 pb-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#556B2F]/35 bg-[#eef3e2]">
+                  {profile?.image ? (
+                    <img
+                      src={profile.image}
+                      alt={displayName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-mono text-sm font-black text-[#394d22]">
+                      {displayName.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold">{displayName}</p>
+                  <p className="truncate text-[11px] text-[#2b2a16]/65">{displayEmail}</p>
+                  <span className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-full bg-[#eef3e2] px-2.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-[#556B2F] uppercase">
+                    <Store className="h-2.5 w-2.5 shrink-0 text-[#de5b2d]" />
+                    <span className="truncate">{profile?.storeName || 'GreenBasket Flagship'}</span>
+                  </span>
+                </div>
               </div>
 
-              <nav className="mt-4 space-y-1.5">
+              <nav aria-label="Store Manager Dashboard" className="mt-4 space-y-1">
                 {(
                   [
                     ['overview', 'Overview', LayoutDashboard],
@@ -896,9 +926,9 @@ export default function ManagerDashboardPage() {
                       setTab(key);
                       setSidebarOpen(false);
                     }}
-                    className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 font-mono text-xs font-bold transition ${
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
                       tab === key
-                        ? 'border-2 border-[#394d22] bg-[#556B2F] text-[#FFFDF5] shadow-[3px_3px_0px_0px_#de5b2d]'
+                        ? 'bg-[#556B2F] text-[#FFFDF5]'
                         : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
                     }`}
                   >
@@ -911,12 +941,24 @@ export default function ManagerDashboardPage() {
                         {inventoryStats.pendingOrders}
                       </span>
                     )}
+                    {key === 'store' && products.length > 0 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                          tab === 'store'
+                            ? 'bg-[#FFFDF5] text-[#394d22]'
+                            : 'bg-[#eef3e2] text-[#394d22]'
+                        }`}
+                      >
+                        {products.length}
+                      </span>
+                    )}
                   </button>
                 ))}
 
                 <Link
-                  href="/profile/manager"
-                  className="flex w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 font-mono text-xs font-bold text-[#2b2a16]/80 transition hover:bg-[#eef3e2]"
+                  href={profileHref}
+                  onClick={() => setSidebarOpen(false)}
+                  className="flex w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide text-[#2b2a16]/80 transition hover:bg-[#eef3e2]"
                 >
                   <UserCircle2 className="h-4 w-4 text-[#556B2F]" />
                   <span>Manager Profile</span>
@@ -924,7 +966,7 @@ export default function ManagerDashboardPage() {
               </nav>
 
               <div className="mt-4 rounded-2xl border border-[#de5b2d]/30 bg-[#fef9ec] p-3 text-[11px] text-[#92400e]">
-                <p className="flex items-center gap-1.5 font-mono text-[10px] font-black uppercase">
+                <p className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase">
                   <ShieldAlert className="h-3.5 w-3.5 text-[#de5b2d]" />
                   Store Policy
                 </p>
@@ -933,10 +975,10 @@ export default function ManagerDashboardPage() {
                 </p>
               </div>
 
-              <div className="mt-4 space-y-1 border-t-2 border-dashed border-[#394d22]/25 pt-4">
+              <div className="mt-4 space-y-1 border-t border-dashed border-[#394d22]/20 pt-4">
                 <Link
                   href="/shop"
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2 font-mono text-xs font-bold hover:bg-[#eef3e2]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#2b2a16]/80 transition hover:bg-[#eef3e2]"
                 >
                   <Home className="h-3.5 w-3.5 text-[#556B2F]" />
                   <span>View Shop</span>
@@ -944,7 +986,7 @@ export default function ManagerDashboardPage() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="mt-2 flex w-full cursor-pointer items-center gap-2.5 rounded-xl border-2 border-[#9b2c2c]/30 bg-[#fef2f2] px-3.5 py-2 font-mono text-xs font-bold text-[#9b2c2c] transition hover:bg-[#9b2c2c] hover:text-[#FFFDF5]"
+                  className="mt-2 flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[#9b2c2c]/20 bg-[#fef2f2]/70 px-3.5 py-2 text-xs font-semibold text-[#9b2c2c] transition hover:bg-[#9b2c2c] hover:text-[#FFFDF5]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>Sign Out</span>
@@ -954,13 +996,16 @@ export default function ManagerDashboardPage() {
           </aside>
 
           <section className="space-y-6 lg:col-span-9">
-            <div className="flex flex-col justify-between gap-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-gradient-to-r from-[#FFFDF5] via-[#eef3e2] to-[#fff4ef] p-6 shadow-[6px_6px_0px_0px_#394d22] sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-4 rounded-3xl border border-[#394d22]/15 bg-gradient-to-r from-[#FFFDF5] via-[#eef3e2]/75 to-[#fff4ef]/70 p-6 shadow-[0_6px_24px_rgba(57,77,34,0.05)] backdrop-blur-md sm:flex-row sm:items-center">
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/25 bg-[#FFFDF5] px-3 py-0.5 font-mono text-[10px] font-black text-[#556B2F] uppercase">
-                  <Sparkles className="h-3 w-3 text-[#de5b2d]" />
-                  {profile?.storeName || 'Assigned Store'}
-                </span>
-                <h1 className="mt-2 text-3xl font-black tracking-tight">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#556B2F]/25 bg-[#FFFDF5] px-3 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#556B2F] uppercase">
+                    <Sparkles className="h-3 w-3 text-[#de5b2d]" />
+                    {profile?.storeName || 'Assigned Store'}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#2b2a16]/65">{displayName}</span>
+                </div>
+                <h1 className="mt-2 text-3xl font-black tracking-tight text-[#2b2a16]">
                   {tab === 'overview'
                     ? 'Store Manager Overview'
                     : tab === 'store'
@@ -971,42 +1016,54 @@ export default function ManagerDashboardPage() {
                           ? 'Manage Store Orders'
                           : 'Store Transactions'}
                 </h1>
+                <p className="mt-0.5 text-xs text-[#2b2a16]/70">
+                  Scoped strictly to your assigned store catalog, incoming customer orders, and settlements.
+                </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setTab('add');
-                }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border-2 border-[#394d22] bg-[#556B2F] px-5 py-2.5 font-mono text-xs font-black text-[#FFFDF5] uppercase shadow-[3px_3px_0px_0px_#394d22] transition hover:bg-[#de5b2d]"
-              >
-                <PlusCircle className="h-4 w-4" />
-                Add Product
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={profileHref}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-4 py-2 font-mono text-[11px] font-bold text-[#394d22] uppercase transition hover:bg-[#eef3e2]"
+                >
+                  <UserCircle2 className="h-3.5 w-3.5" />
+                  Profile
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetForm();
+                    setTab('add');
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d]"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" />
+                  Add Product
+                </button>
+              </div>
             </div>
 
             {tab === 'overview' && (
               <div className="space-y-6">
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                   {[
-                    ['Total Products', inventoryStats.totalProducts, Boxes],
-                    ['Available', inventoryStats.available, CheckCircle2],
-                    ['Low Stock', inventoryStats.lowStock, AlertTriangle],
-                    ['Out of Stock', inventoryStats.outOfStock, Ban],
-                    ['Total Orders', inventoryStats.totalOrders, PackageCheck],
-                    ['Pending Orders', inventoryStats.pendingOrders, Loader2],
-                    ['Completed', inventoryStats.completedOrders, CheckCircle2],
-                    ['Total Sales', `৳${inventoryStats.totalSales.toLocaleString()}`, TrendingUp],
-                  ].map(([label, val, Icon]) => {
+                    ['Total Products', inventoryStats.totalProducts, Boxes, 'bg-[#FFFDF5]/90'],
+                    ['Available', inventoryStats.available, CheckCircle2, 'bg-[#eef3e2]/85'],
+                    ['Low Stock', inventoryStats.lowStock, AlertTriangle, 'bg-[#fef9ec]/85'],
+                    ['Out of Stock', inventoryStats.outOfStock, Ban, 'bg-[#fef2f2]/80'],
+                    ['Total Orders', inventoryStats.totalOrders, PackageCheck, 'bg-[#FFFDF5]/90'],
+                    ['Pending Orders', inventoryStats.pendingOrders, Loader2, 'bg-[#fef9ec]/85'],
+                    ['Completed', inventoryStats.completedOrders, CheckCircle2, 'bg-[#eef3e2]/85'],
+                    ['Total Sales', `৳${inventoryStats.totalSales.toLocaleString()}`, TrendingUp, 'bg-[#FFFDF5]/90'],
+                  ].map(([label, val, Icon, surface]) => {
                     const Comp = Icon as React.ElementType;
                     return (
                       <div
                         key={String(label)}
-                        className="rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5] p-4 shadow-[4px_4px_0px_0px_#394d22]"
+                        className={`rounded-2xl border border-[#394d22]/15 ${surface} p-5`}
                       >
                         <div className="flex items-center justify-between text-[#556B2F]">
-                          <span className="font-mono text-[10px] font-black uppercase">{label}</span>
+                          <span className="font-mono text-[10px] font-bold uppercase">{label}</span>
                           <Comp className="h-4 w-4 text-[#de5b2d]" />
                         </div>
                         <p className="mt-2 text-2xl font-black">{val}</p>
@@ -1015,17 +1072,41 @@ export default function ManagerDashboardPage() {
                   })}
                 </div>
 
-                <div className="rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]">
-                  <h2 className="mb-3 font-mono text-xs font-black tracking-wider text-[#394d22] uppercase">
-                    Store Snapshot
-                  </h2>
+                <div className="rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="font-mono text-xs font-bold tracking-wider text-[#394d22] uppercase">
+                      Store Snapshot
+                    </h2>
+                    <span className="font-mono text-[10px] text-[#2b2a16]/55">Live</span>
+                  </div>
                   <div className="h-60 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData}>
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#394d22' }} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#394d22' }} />
-                        <Tooltip />
-                        <Bar dataKey="value" radius={[10, 10, 2, 2]}>
+                      <BarChart
+                        data={chartData}
+                        margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
+                      >
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fontSize: 10, fill: '#394d22' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 10, fill: '#394d22' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip
+                          cursor={{ fill: '#eef3e2' }}
+                          contentStyle={{
+                            backgroundColor: '#FFFDF5',
+                            borderColor: 'rgba(57,77,34,0.25)',
+                            borderRadius: 12,
+                            fontSize: 12,
+                          }}
+                        />
+                        <Bar dataKey="value" radius={[10, 10, 4, 4]}>
                           {chartData.map((entry, idx) => (
                             <Cell
                               key={entry.name}
@@ -1041,25 +1122,25 @@ export default function ManagerDashboardPage() {
             )}
 
             {tab === 'store' && (
-              <div className="space-y-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]">
+              <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
                 <div className="relative max-w-sm">
-                  <Search className="absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#556B2F]" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#556B2F]" />
                   <input
                     type="text"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
                     placeholder="Search store products..."
-                    className="w-full rounded-full border-2 border-[#394d22]/35 bg-[#FFFDF5] py-2 pr-4 pl-9 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                    className="w-full rounded-full border border-[#394d22]/20 bg-[#FFFDF5] py-2 pr-4 pl-9 text-xs outline-none focus:border-[#556B2F]"
                   />
                 </div>
 
                 {loading ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-xs font-bold text-[#556B2F]">
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#556B2F]">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Loading products...</span>
                   </div>
                 ) : visibleProducts.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-[#394d22]/30 bg-[#eef3e2]/60 py-12 text-center text-xs font-bold">
+                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-12 text-center text-xs font-bold">
                     No products found for {profile?.storeName || 'this store'}.
                   </div>
                 ) : (
@@ -1070,13 +1151,13 @@ export default function ManagerDashboardPage() {
                       return (
                         <div
                           key={p._id}
-                          className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#394d22]/25 bg-[#FFFDF5] p-4 shadow-[4px_4px_0px_0px_#eef3e2] transition hover:border-[#394d22]"
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4 transition hover:border-[#556B2F]/45"
                         >
                           <div className="flex min-w-0 items-center gap-3.5">
                             <img
                               src={p.imageUrl}
                               alt={p.name}
-                              className="h-16 w-16 shrink-0 rounded-xl border-2 border-[#394d22]/20 object-cover"
+                              className="h-16 w-16 shrink-0 rounded-xl border border-[#394d22]/15 bg-[#eef3e2] object-cover"
                             />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1104,7 +1185,7 @@ export default function ManagerDashboardPage() {
                           <div className="flex shrink-0 flex-col gap-1.5">
                             <Link
                               href={`/products/${p._id}`}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#394d22]/25 bg-[#FFFDF5] px-2.5 py-1 font-mono text-[10px] font-bold text-[#394d22] hover:bg-[#eef3e2]"
+                              className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-2.5 py-1 font-mono text-[10px] font-bold text-[#394d22] transition hover:bg-[#eef3e2]"
                             >
                               <ExternalLink className="h-3 w-3" />
                               Details
@@ -1112,7 +1193,7 @@ export default function ManagerDashboardPage() {
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
-                              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#394d22]/25 bg-[#eef3e2] px-2.5 py-1 font-mono text-[10px] font-bold"
+                              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#394d22]/20 bg-[#eef3e2]/70 px-2.5 py-1 font-mono text-[10px] font-bold transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -1120,7 +1201,7 @@ export default function ManagerDashboardPage() {
                             <button
                               type="button"
                               onClick={() => setProductToDelete(p)}
-                              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#9b2c2c]/30 bg-[#fef2f2] px-2.5 py-1 font-mono text-[10px] font-bold text-[#9b2c2c]"
+                              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#9b2c2c]/25 bg-[#fef2f2] px-2.5 py-1 font-mono text-[10px] font-bold text-[#9b2c2c] transition hover:bg-[#9b2c2c] hover:text-[#FFFDF5]"
                             >
                               <Trash2 className="h-3 w-3" />
                               Delete
@@ -1138,11 +1219,11 @@ export default function ManagerDashboardPage() {
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
                 <form
                   onSubmit={handleCreateProduct}
-                  className="space-y-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22] xl:col-span-8"
+                  className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-6 backdrop-blur-md xl:col-span-8"
                 >
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Product Name
                       </label>
                       <input
@@ -1150,21 +1231,21 @@ export default function ManagerDashboardPage() {
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Organic Farm Spinach"
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Store Name
                       </label>
                       <input
                         value={profile?.storeName || storeName}
                         disabled
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/20 bg-[#eef3e2] px-3.5 py-2 text-xs font-bold"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/15 bg-[#eef3e2]/75 px-3.5 py-2 text-xs font-bold text-[#394d22]"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block font-mono text-[10px] font-black uppercase">
+                      <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Category
                       </label>
                       <CuteDropdown
@@ -1178,16 +1259,18 @@ export default function ManagerDashboardPage() {
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">Unit</label>
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
+                        Unit
+                      </label>
                       <input
                         value={unit}
                         onChange={(e) => setUnit(e.target.value)}
                         placeholder="1 kg, 500 ml, 1 dozen"
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Price (৳)
                       </label>
                       <input
@@ -1196,11 +1279,11 @@ export default function ManagerDashboardPage() {
                         step="0.01"
                         value={price}
                         onChange={(e) => setPrice(e.target.value)}
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Discount Price (Optional)
                       </label>
                       <input
@@ -1208,11 +1291,11 @@ export default function ManagerDashboardPage() {
                         step="0.01"
                         value={discountPrice}
                         onChange={(e) => setDiscountPrice(e.target.value)}
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Stock Qty
                       </label>
                       <input
@@ -1220,11 +1303,11 @@ export default function ManagerDashboardPage() {
                         type="number"
                         value={stock}
                         onChange={(e) => setStock(e.target.value)}
-                        className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                        className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                       />
                     </div>
                     <div>
-                      <label className="font-mono text-[10px] font-black uppercase">
+                      <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                         Image URL or Upload
                       </label>
                       <div className="mt-1 flex gap-2">
@@ -1233,9 +1316,9 @@ export default function ManagerDashboardPage() {
                           value={imageUrl}
                           onChange={(e) => setImageUrl(e.target.value)}
                           placeholder="https://..."
-                          className="w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                          className="w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                         />
-                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border-2 border-[#394d22] bg-[#eef3e2] px-3 py-2 font-mono text-[10px] font-black">
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#394d22]/20 bg-[#eef3e2] px-3 py-2 font-mono text-[10px] font-bold text-[#394d22] transition hover:bg-[#556B2F] hover:text-[#FFFDF5]">
                           <Upload className="h-3.5 w-3.5" />
                           <input
                             type="file"
@@ -1249,7 +1332,7 @@ export default function ManagerDashboardPage() {
                   </div>
 
                   <div>
-                    <label className="font-mono text-[10px] font-black uppercase">
+                    <label className="font-mono text-[10px] font-bold uppercase text-[#394d22]">
                       Description
                     </label>
                     <textarea
@@ -1257,7 +1340,7 @@ export default function ManagerDashboardPage() {
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       placeholder="Freshness notes, farm origin, storage tips..."
-                      className="mt-1 w-full rounded-xl border-2 border-[#394d22]/30 px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
+                      className="mt-1 w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-2 text-xs font-semibold outline-none focus:border-[#556B2F]"
                     />
                   </div>
 
@@ -1273,7 +1356,7 @@ export default function ManagerDashboardPage() {
                   <button
                     type="submit"
                     disabled={submittingProduct}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border-2 border-[#394d22] bg-[#556B2F] px-6 py-3 font-mono text-xs font-black text-[#FFFDF5] uppercase shadow-[3px_3px_0px_0px_#394d22] transition hover:bg-[#de5b2d] disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#556B2F] px-6 py-3 font-mono text-xs font-bold text-[#FFFDF5] uppercase transition hover:bg-[#de5b2d] disabled:opacity-50"
                   >
                     {submittingProduct && <Loader2 className="h-4 w-4 animate-spin" />}
                     {submittingProduct ? 'Saving...' : 'Add Product'}
@@ -1281,9 +1364,9 @@ export default function ManagerDashboardPage() {
                 </form>
 
                 {/* Live Card Preview */}
-                <div className="space-y-3 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#eef3e2] p-5 shadow-[6px_6px_0px_0px_#394d22] xl:col-span-4">
+                <div className="space-y-3 rounded-3xl border border-[#394d22]/15 bg-[#eef3e2]/75 p-5 backdrop-blur-md xl:col-span-4">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-black tracking-wider text-[#394d22] uppercase">
+                    <span className="font-mono text-[10px] font-bold tracking-wider text-[#394d22] uppercase">
                       Live Card Preview
                     </span>
                     {imageUrl && (
@@ -1297,8 +1380,8 @@ export default function ManagerDashboardPage() {
                     )}
                   </div>
 
-                  <div className="overflow-hidden rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5]">
-                    <div className="relative flex h-48 items-center justify-center bg-[#f4efe0]">
+                  <div className="overflow-hidden rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5]">
+                    <div className="relative flex h-48 items-center justify-center bg-[#eef3e2]/50">
                       {imageUrl && !imageLoadError ? (
                         <img
                           src={imageUrl}
@@ -1315,7 +1398,7 @@ export default function ManagerDashboardPage() {
                         </div>
                       )}
                       {previewDiscount !== null && (
-                        <span className="absolute top-3 left-3 rounded-full border border-[#394d22] bg-[#de5b2d] px-2.5 py-0.5 font-mono text-[10px] font-black text-[#FFFDF5]">
+                        <span className="absolute top-3 left-3 rounded-full bg-[#de5b2d] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#FFFDF5]">
                           SALE
                         </span>
                       )}
@@ -1350,17 +1433,17 @@ export default function ManagerDashboardPage() {
             )}
 
             {tab === 'orders' && (
-              <div className="space-y-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]">
+              <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
                 <div className="flex flex-wrap gap-1.5">
                   {ORDER_FILTER_TABS.map((item) => (
                     <button
                       key={item.key}
                       type="button"
                       onClick={() => setOrderFilter(item.key)}
-                      className={`cursor-pointer rounded-full px-3.5 py-1.5 font-mono text-[10px] font-black uppercase transition ${
+                      className={`cursor-pointer rounded-full px-3.5 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
                         orderFilter === item.key
-                          ? 'border-2 border-[#394d22] bg-[#556B2F] text-[#FFFDF5] shadow-[2px_2px_0px_0px_#de5b2d]'
-                          : 'border border-[#394d22]/25 bg-[#eef3e2] text-[#394d22] hover:bg-[#dfe8cb]'
+                          ? 'bg-[#556B2F] text-[#FFFDF5]'
+                          : 'border border-[#394d22]/15 bg-[#eef3e2]/65 text-[#394d22] hover:bg-[#eef3e2]'
                       }`}
                     >
                       {item.label}
@@ -1369,12 +1452,12 @@ export default function ManagerDashboardPage() {
                 </div>
 
                 {loading ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-xs font-bold text-[#556B2F]">
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#556B2F]">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Loading orders...</span>
                   </div>
                 ) : visibleOrders.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-[#394d22]/30 bg-[#eef3e2]/60 py-12 text-center text-xs font-bold">
+                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-12 text-center text-xs font-bold">
                     No orders in this status.
                   </div>
                 ) : (
@@ -1388,7 +1471,7 @@ export default function ManagerDashboardPage() {
                       return (
                         <div
                           key={order._id}
-                          className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-[#394d22]/25 bg-[#FFFDF5] p-4 shadow-[3px_3px_0px_0px_#eef3e2] sm:flex-row sm:items-center"
+                          className="flex flex-col justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4 transition hover:border-[#556B2F]/45 sm:flex-row sm:items-center"
                         >
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
@@ -1396,12 +1479,12 @@ export default function ManagerDashboardPage() {
                                 {order.orderId}
                               </span>
                               <span
-                                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-black uppercase ${
+                                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
                                   decisionKey === 'approved'
                                     ? 'border-[#556B2F]/30 bg-[#eef3e2] text-[#394d22]'
                                     : decisionKey === 'approved_payment_due'
-                                      ? 'border-[#b45309]/35 bg-[#fef9ec] text-[#92400e]'
-                                      : 'border-[#9b2c2c]/35 bg-[#fef2f2] text-[#9b2c2c]'
+                                      ? 'border-[#b45309]/25 bg-[#fef9ec] text-[#92400e]'
+                                      : 'border-[#9b2c2c]/25 bg-[#fef2f2] text-[#9b2c2c]'
                                 }`}
                               >
                                 {getOrderStatusLabel(decisionKey)}
@@ -1449,7 +1532,7 @@ export default function ManagerDashboardPage() {
                             <button
                               type="button"
                               onClick={() => setSelectedOrder(order)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border-2 border-[#394d22]/30 bg-[#eef3e2] px-3 py-2 font-mono text-[10px] font-black text-[#394d22] uppercase transition hover:bg-[#394d22] hover:text-[#FFFDF5]"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#394d22]/20 bg-[#eef3e2]/70 px-3 py-2 font-mono text-[10px] font-bold text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
                             >
                               <Eye className="h-3.5 w-3.5" />
                               Receipt
@@ -1464,17 +1547,17 @@ export default function ManagerDashboardPage() {
             )}
 
             {tab === 'transactions' && (
-              <div className="space-y-4 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]">
+              <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/85 p-5 backdrop-blur-md">
                 <div className="flex flex-wrap gap-1.5">
                   {['all', 'pending', 'paid', 'cancelled', 'refunded', 'failed'].map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setTxnFilter(st)}
-                      className={`cursor-pointer rounded-full px-3 py-1.5 font-mono text-[10px] font-bold uppercase ${
+                      className={`cursor-pointer rounded-full px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
                         txnFilter === st
                           ? 'bg-[#556B2F] text-[#FFFDF5]'
-                          : 'border border-[#394d22]/20 bg-[#eef3e2] text-[#394d22]'
+                          : 'border border-[#394d22]/15 bg-[#eef3e2]/65 text-[#394d22] hover:bg-[#eef3e2]'
                       }`}
                     >
                       {st}
@@ -1483,7 +1566,7 @@ export default function ManagerDashboardPage() {
                 </div>
 
                 {transactions.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-[#394d22]/30 bg-[#eef3e2]/60 py-12 text-center text-xs font-bold">
+                  <div className="rounded-2xl border border-dashed border-[#394d22]/25 bg-[#eef3e2]/50 py-12 text-center text-xs font-bold">
                     No transactions for this store filter.
                   </div>
                 ) : (
@@ -1491,7 +1574,7 @@ export default function ManagerDashboardPage() {
                     {transactions.map((txn) => (
                       <div
                         key={txn._id}
-                        className="flex flex-col justify-between gap-2 rounded-2xl border-2 border-[#394d22]/20 bg-[#FFFDF5] p-4 sm:flex-row sm:items-center"
+                        className="flex flex-col justify-between gap-2 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4 sm:flex-row sm:items-center"
                       >
                         <div>
                           <p className="font-mono text-xs font-black text-[#394d22]">
@@ -1502,7 +1585,7 @@ export default function ManagerDashboardPage() {
                           </p>
                         </div>
                         <div className="flex items-center gap-3">
-                          <span className="rounded-full bg-[#eef3e2] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                          <span className="rounded-full bg-[#eef3e2] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#394d22]">
                             {txn.paymentMethod} · {txn.status}
                           </span>
                           <span className="font-mono text-sm font-black">
@@ -1526,12 +1609,12 @@ export default function ManagerDashboardPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => resetForm()}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b2a16]/45 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b2a16]/40 p-4 backdrop-blur-xs"
           >
             <form
               onSubmit={handleSaveEditProduct}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md space-y-3 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]"
+              className="w-full max-w-md space-y-3 rounded-3xl border border-[#394d22]/25 bg-[#FFFDF5] p-6 shadow-xl"
             >
               <h2 className="text-lg font-black">Edit {editingProduct.name}</h2>
               <input
@@ -1539,7 +1622,7 @@ export default function ManagerDashboardPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Name"
-                className="w-full rounded-xl border-2 border-[#394d22]/30 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-2 text-xs outline-none focus:border-[#556B2F]"
               />
               <CuteDropdown
                 value={category}
@@ -1558,7 +1641,7 @@ export default function ManagerDashboardPage() {
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   placeholder="Price"
-                  className="rounded-xl border-2 border-[#394d22]/30 px-3 py-2 text-xs"
+                  className="rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-2 text-xs outline-none focus:border-[#556B2F]"
                 />
                 <input
                   type="number"
@@ -1566,7 +1649,7 @@ export default function ManagerDashboardPage() {
                   value={discountPrice}
                   onChange={(e) => setDiscountPrice(e.target.value)}
                   placeholder="Discount price"
-                  className="rounded-xl border-2 border-[#394d22]/30 px-3 py-2 text-xs"
+                  className="rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-2 text-xs outline-none focus:border-[#556B2F]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1576,28 +1659,28 @@ export default function ManagerDashboardPage() {
                   value={stock}
                   onChange={(e) => setStock(e.target.value)}
                   placeholder="Stock"
-                  className="rounded-xl border-2 border-[#394d22]/30 px-3 py-2 text-xs"
+                  className="rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-2 text-xs outline-none focus:border-[#556B2F]"
                 />
                 <input
                   required
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
                   placeholder="Unit"
-                  className="rounded-xl border-2 border-[#394d22]/30 px-3 py-2 text-xs"
+                  className="rounded-xl border border-[#394d22]/20 bg-[#FFFDF5] px-3 py-2 text-xs outline-none focus:border-[#556B2F]"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => resetForm()}
-                  className="rounded-xl border-2 border-[#394d22]/30 px-4 py-2 text-xs font-bold"
+                  className="cursor-pointer rounded-xl border border-[#394d22]/20 px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingProduct}
-                  className="rounded-xl bg-[#556B2F] px-4 py-2 text-xs font-bold text-[#FFFDF5]"
+                  className="cursor-pointer rounded-xl bg-[#556B2F] px-4 py-2 text-xs font-semibold text-[#FFFDF5] disabled:opacity-50"
                 >
                   Save Changes
                 </button>
@@ -1610,37 +1693,52 @@ export default function ManagerDashboardPage() {
       <AnimatePresence>
         {productToDelete && (
           <motion.div
+            role="alertdialog"
+            aria-modal="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setProductToDelete(null)}
             className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b2a16]/45 p-4 backdrop-blur-xs"
           >
-            <div
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm space-y-4 rounded-[2rem] border-[2.5px] border-[#9b2c2c] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#9b2c2c]"
+              className="w-full max-w-sm space-y-4 rounded-3xl border border-[#9b2c2c]/30 bg-[#FFFDF5] p-6 shadow-xl"
             >
-              <h3 className="text-base font-black">Delete {productToDelete.name}?</h3>
-              <p className="text-xs text-[#2b2a16]/75">
-                This removes the product from {productToDelete.storeName}.
-              </p>
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#9b2c2c]/25 bg-[#fef2f2] text-[#9b2c2c]">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <span className="font-mono text-[10px] font-bold text-[#9b2c2c] uppercase">
+                    Remove Product
+                  </span>
+                  <h3 className="mt-0.5 text-base font-black">Delete {productToDelete.name}?</h3>
+                  <p className="mt-1 text-xs text-[#2b2a16]/75">
+                    This removes the product from {productToDelete.storeName}.
+                  </p>
+                </div>
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setProductToDelete(null)}
-                  className="rounded-xl border-2 border-[#394d22]/30 px-4 py-2 text-xs font-bold"
+                  className="cursor-pointer rounded-xl border border-[#394d22]/20 px-4 py-2 text-xs font-semibold"
                 >
                   Keep
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleDeleteProduct()}
-                  className="rounded-xl bg-[#9b2c2c] px-4 py-2 text-xs font-bold text-[#FFFDF5]"
+                  className="cursor-pointer rounded-xl bg-[#9b2c2c] px-4 py-2 text-xs font-semibold text-[#FFFDF5]"
                 >
                   Delete
                 </button>
               </div>
-            </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -1648,44 +1746,73 @@ export default function ManagerDashboardPage() {
       <AnimatePresence>
         {selectedOrder && (
           <motion.div
+            role="dialog"
+            aria-modal="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setSelectedOrder(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b2a16]/45 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b2a16]/40 p-4 backdrop-blur-xs"
           >
-            <div
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md space-y-3 rounded-[2rem] border-[2.5px] border-[#394d22] bg-[#FFFDF5] p-6 shadow-[6px_6px_0px_0px_#394d22]"
+              className="w-full max-w-md space-y-4 rounded-3xl border border-[#394d22]/25 bg-[#FFFDF5] p-6 shadow-xl"
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-black">{selectedOrder.orderId}</h3>
-                <button type="button" onClick={() => setSelectedOrder(null)}>
+              <div className="flex items-start justify-between border-b border-dashed border-[#394d22]/20 pb-3">
+                <div>
+                  <span className="font-mono text-[10px] font-bold text-[#556B2F] uppercase">
+                    Order Receipt
+                  </span>
+                  <h3 className="text-xl font-black">{selectedOrder.orderId}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#394d22]/20 bg-[#eef3e2]"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="text-xs">
-                <strong>Customer:</strong> {selectedOrder.userName || selectedOrder.userEmail}
-              </p>
-              {selectedOrder.customerPhone && (
-                <p className="text-xs">
-                  <strong>Phone:</strong> {selectedOrder.customerPhone}
+              <div className="space-y-1.5 text-xs">
+                <p>
+                  <strong>Customer:</strong> {selectedOrder.userName || selectedOrder.userEmail}
                 </p>
-              )}
-              <p className="text-xs">
-                <strong>Address:</strong> {selectedOrder.address}
-              </p>
-              <div className="space-y-1 rounded-2xl bg-[#eef3e2] p-3 text-xs">
+                {selectedOrder.customerPhone && (
+                  <p>
+                    <strong>Phone:</strong> {selectedOrder.customerPhone}
+                  </p>
+                )}
+                <p>
+                  <strong>Address:</strong> {selectedOrder.address}
+                </p>
+              </div>
+              <div className="space-y-1.5 rounded-2xl border border-[#394d22]/15 bg-[#eef3e2]/65 p-3.5 text-xs">
                 {selectedOrder.items?.map((item, i) => (
                   <div key={`${item.name}-${i}`} className="flex justify-between">
                     <span>
-                      {item.qty}x {item.name}
+                      <strong>{item.qty}x</strong> {item.name}
                     </span>
                     <span className="font-mono">৳{(item.price * item.qty).toLocaleString()}</span>
                   </div>
                 ))}
+                <div className="mt-2 flex justify-between border-t border-[#394d22]/15 pt-2 font-black">
+                  <span>Total</span>
+                  <span className="font-mono">৳{Number(selectedOrder.total || 0).toLocaleString()}</span>
+                </div>
               </div>
-            </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="cursor-pointer rounded-xl bg-[#556B2F] px-4 py-2 font-mono text-[11px] font-bold text-[#FFFDF5] uppercase"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
