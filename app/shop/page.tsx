@@ -10,8 +10,11 @@ import {
   Tag,
   Store,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Check,
   Sparkles,
+  Shuffle,
 } from 'lucide-react';
 import GroceryCard from '../components/GroceryCard';
 import type { Product } from '../../types/product';
@@ -27,6 +30,9 @@ const CART_UPDATED_EVENT = 'greenbasket-cart-updated';
 const CART_OPEN_EVENT = 'greenbasket-cart-open';
 const ORDER_PLACED_EVENT = 'greenbasket_order_placed';
 const ORDER_UPDATED_EVENT = 'greenbasket_order_updated';
+
+const DEFAULT_PAGE_SIZE = 9;
+const PAGE_SIZE_OPTIONS = [6, 9, 12, 18] as const;
 
 const GROCERY_CATEGORIES = [
   {
@@ -149,6 +155,7 @@ function normalizeCategory(raw?: string | null): GroceryCategoryKey {
 }
 
 type SortOption =
+  | 'shuffled'
   | 'newest'
   | 'oldest'
   | 'price_asc'
@@ -157,6 +164,7 @@ type SortOption =
   | 'name_desc';
 
 const SORT_OPTIONS: { value: SortOption; label: string; emoji: string }[] = [
+  { value: 'shuffled', label: 'Shuffled (Reload)', emoji: '🎲' },
   { value: 'newest', label: 'Newest → Oldest', emoji: '✨' },
   { value: 'oldest', label: 'Oldest → Newest', emoji: '🕰️' },
   { value: 'price_asc', label: 'Price: Min → Max', emoji: '📈' },
@@ -182,6 +190,31 @@ interface CuteDropdownOption {
   icon?: React.ReactNode;
   count?: number;
   mutedZero?: boolean;
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function buildPaginationItems(currentPage: number, totalPages: number): (number | 'ellipsis')[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: (number | 'ellipsis')[] = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+
+  if (start > 2) pages.push('ellipsis');
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < totalPages - 1) pages.push('ellipsis');
+  pages.push(totalPages);
+
+  return pages;
 }
 
 function CuteDropdown({
@@ -363,7 +396,6 @@ function hasOffer(product: ExtendedProduct): boolean {
   );
 }
 
-// Store name is the ringleader; managerName stays stored on Product
 function getStoreLabel(product: ExtendedProduct): string {
   return (product.storeName || 'GreenBasket Flagship').trim();
 }
@@ -399,6 +431,7 @@ function readCartFromStorage(): CartItem[] {
 
 export default function ShopPage() {
   const [products, setProducts] = useState<ExtendedProduct[]>([]);
+  const [shuffleOrder, setShuffleOrder] = useState<Record<string, number>>({});
   const [cartQtyMap, setCartQtyMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -411,7 +444,20 @@ export default function ShopPage() {
   const [maxPrice, setMaxPrice] = useState('');
   const [offersOnly, setOffersOnly] = useState(false);
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [sortBy, setSortBy] = useState<SortOption>('shuffled');
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const gridTopRef = useRef<HTMLDivElement | null>(null);
+
+  const applyFreshShuffle = useCallback((items: ExtendedProduct[]) => {
+    const shuffled = shuffleArray(items);
+    const rankMap: Record<string, number> = {};
+    shuffled.forEach((item, idx) => {
+      rankMap[item._id] = idx;
+    });
+    setShuffleOrder(rankMap);
+  }, []);
 
   const syncCartQtyMap = useCallback(() => {
     const items = readCartFromStorage();
@@ -424,30 +470,37 @@ export default function ShopPage() {
     setCartQtyMap(map);
   }, []);
 
-  const loadProducts = useCallback(async (showSpinner = false) => {
-    try {
-      if (showSpinner) setLoading(true);
-      setError(null);
+  const loadProducts = useCallback(
+    async (showSpinner = false, reshuffle = false) => {
+      try {
+        if (showSpinner) setLoading(true);
+        setError(null);
 
-      const res = await fetch(`${API_BASE_URL}/api/products?limit=200&sort=newest`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        throw new Error('Could not load groceries from GreenBasket API.');
+        const res = await fetch(`${API_BASE_URL}/api/products?limit=200&sort=newest`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          throw new Error('Could not load groceries from GreenBasket API.');
+        }
+
+        const data = await res.json();
+        const list: ExtendedProduct[] = Array.isArray(data.products) ? data.products : [];
+        setProducts(list);
+        if (reshuffle) {
+          applyFreshShuffle(list);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fetch products.');
+      } finally {
+        setLoading(false);
       }
-
-      const data = await res.json();
-      setProducts(Array.isArray(data.products) ? data.products : []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch products.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [applyFreshShuffle]
+  );
 
   useEffect(() => {
     syncCartQtyMap();
-    void loadProducts(true);
+    void loadProducts(true, true);
 
     let timerId: number | null = null;
     const defer = (fn: () => void) => {
@@ -459,13 +512,13 @@ export default function ShopPage() {
     const onOrderChanged = () =>
       defer(() => {
         syncCartQtyMap();
-        void loadProducts(false);
+        void loadProducts(false, false);
       });
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         defer(() => {
           syncCartQtyMap();
-          void loadProducts(false);
+          void loadProducts(false, false);
         });
       }
     };
@@ -619,8 +672,10 @@ export default function ShopPage() {
         case 'oldest':
           return getCreatedTimestamp(a) - getCreatedTimestamp(b);
         case 'newest':
-        default:
           return getCreatedTimestamp(b) - getCreatedTimestamp(a);
+        case 'shuffled':
+        default:
+          return (shuffleOrder[a._id] ?? 0) - (shuffleOrder[b._id] ?? 0);
       }
     });
 
@@ -636,7 +691,53 @@ export default function ShopPage() {
     minPrice,
     maxPrice,
     sortBy,
+    shuffleOrder,
   ]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredProducts.slice(start, start + pageSize);
+  }, [filteredProducts, safePage, pageSize]);
+
+  const paginationItems = useMemo(
+    () => buildPaginationItems(safePage, totalPages),
+    [safePage, totalPages]
+  );
+
+  // Reset to page 1 when filters/search/sort/pageSize change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    selectedCategory,
+    selectedStore,
+    storeSearch,
+    minPrice,
+    maxPrice,
+    offersOnly,
+    inStockOnly,
+    sortBy,
+    pageSize,
+  ]);
+
+  const goToPage = useCallback(
+    (page: number) => {
+      const clamped = Math.max(1, Math.min(totalPages, page));
+      setCurrentPage(clamped);
+      gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    [totalPages]
+  );
+
+  const handleManualShuffle = useCallback(() => {
+    setSortBy('shuffled');
+    applyFreshShuffle(products);
+    setCurrentPage(1);
+    toast.success('Shuffled pantry catalog');
+  }, [applyFreshShuffle, products]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -647,7 +748,9 @@ export default function ShopPage() {
     setMaxPrice('');
     setOffersOnly(false);
     setInStockOnly(false);
-    setSortBy('newest');
+    setSortBy('shuffled');
+    setPageSize(DEFAULT_PAGE_SIZE);
+    setCurrentPage(1);
   };
 
   const handleAddToCart = useCallback(
@@ -714,7 +817,10 @@ export default function ShopPage() {
     maxPrice.trim() !== '' ||
     offersOnly ||
     inStockOnly ||
-    sortBy !== 'newest';
+    sortBy !== 'shuffled';
+
+  const startIdx = filteredProducts.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const endIdx = Math.min(filteredProducts.length, safePage * pageSize);
 
   return (
     <main className="min-h-screen bg-[#FFFDF5] pt-36 pb-28 text-[#2b2a16] sm:pt-40 md:pt-44">
@@ -729,7 +835,16 @@ export default function ShopPage() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleManualShuffle}
+              disabled={loading || products.length < 2}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border-2 border-[#394d22] bg-[#FFFDF5] px-3 py-1 font-mono text-xs font-bold text-[#394d22] transition hover:bg-[#eef3e2] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Shuffle size={13} className="text-[#de5b2d]" />
+              Shuffle
+            </button>
             <span className="rounded-full border border-[#394d22]/25 bg-[#eef3e2] px-3 py-1 font-mono text-xs font-bold text-[#394d22]">
               {loading ? 'Loading…' : `${filteredProducts.length} / ${products.length} items`}
             </span>
@@ -884,6 +999,8 @@ export default function ShopPage() {
           </div>
         </section>
 
+        <div ref={gridTopRef} className="scroll-mt-40" />
+
         {loading ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -912,17 +1029,93 @@ export default function ShopPage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredProducts.map((product, idx) => (
-              <GroceryCard
-                key={product._id}
-                product={product}
-                index={idx}
-                reservedInCart={cartQtyMap[product._id] || 0}
-                onAddToCart={handleAddToCart}
-              />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {paginatedProducts.map((product, idx) => (
+                <GroceryCard
+                  key={product._id}
+                  product={product}
+                  index={idx}
+                  reservedInCart={cartQtyMap[product._id] || 0}
+                  onAddToCart={handleAddToCart}
+                />
+              ))}
+            </div>
+
+            <nav
+              aria-label="Catalog pagination"
+              className="flex flex-wrap items-center justify-between gap-4 rounded-[2rem] border-2 border-[#394d22] bg-[#eef3e2] px-5 py-3.5 shadow-[4px_4px_0px_0px_#394d22]"
+            >
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs font-bold text-[#394d22]">
+                <span>
+                  Showing {startIdx}–{endIdx} of {filteredProducts.length}
+                </span>
+                <label className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#556B2F]">Per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className="cursor-pointer rounded-xl border-2 border-[#394d22]/35 bg-[#FFFDF5] px-2 py-1 font-mono text-xs font-black text-[#2b2a16] focus:border-[#556B2F] focus:outline-none"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => goToPage(safePage - 1)}
+                  disabled={safePage <= 1}
+                  aria-label="Previous page"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border-2 border-[#394d22] bg-[#FFFDF5] px-3 py-1.5 font-mono text-xs font-black text-[#394d22] transition hover:bg-[#556B2F] hover:text-[#FFFDF5] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft size={14} />
+                  Prev
+                </button>
+
+                {paginationItems.map((item, i) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`ellipsis-${i}`}
+                      className="px-2 font-mono text-xs font-black text-[#556B2F]"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => goToPage(item)}
+                      aria-current={item === safePage ? 'page' : undefined}
+                      className={`h-8 min-w-8 cursor-pointer rounded-xl border-2 px-2.5 font-mono text-xs font-black transition ${
+                        item === safePage
+                          ? 'border-[#394d22] bg-[#de5b2d] text-[#FFFDF5]'
+                          : 'border-[#394d22]/30 bg-[#FFFDF5] text-[#2b2a16] hover:border-[#556B2F] hover:bg-[#FFFDF5]'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => goToPage(safePage + 1)}
+                  disabled={safePage >= totalPages}
+                  aria-label="Next page"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border-2 border-[#394d22] bg-[#FFFDF5] px-3 py-1.5 font-mono text-xs font-black text-[#394d22] transition hover:bg-[#556B2F] hover:text-[#FFFDF5] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </nav>
+          </>
         )}
       </div>
     </main>

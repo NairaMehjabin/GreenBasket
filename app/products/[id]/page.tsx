@@ -42,13 +42,21 @@ interface SessionUserInfo {
   storeName?: string;
 }
 
+interface StoreProfileMeta {
+  profileId: string;
+  storeName: string;
+  photoUrl: string;
+}
+
 const GLYPHS = [' ', '·', '△', '▽', '☆', '○', 'C', 'Z', 'N', '@', '#'];
 const OFF_WHITE = '#FFFDF5';
-const CELL_SIZE = 6;
 
 interface TileConfig {
   src: string;
-  width: number;
+  widthRatio: number;
+  minWidth: number;
+  maxWidth: number;
+  minViewportWidth: number;
   tiltDeg: number;
   getPosition: (w: number, h: number, tileWidth: number, tileHeight: number) => {
     x: number;
@@ -59,32 +67,50 @@ interface TileConfig {
 const GROCERY_TILE_CONFIGS: TileConfig[] = [
   {
     src: '/assets/strawberry-milk.png',
-    width: 215,
+    widthRatio: 0.14,
+    minWidth: 110,
+    maxWidth: 210,
+    minViewportWidth: 640,
     tiltDeg: -8.5,
-    getPosition: () => ({ x: 12, y: 156 }),
+    getPosition: (_w, h, _tw, th) => ({
+      x: 12,
+      y: Math.max(132, Math.min(180, h * 0.22)),
+    }),
   },
   {
     src: '/assets/cherry.png',
-    width: 195,
+    widthRatio: 0.13,
+    minWidth: 105,
+    maxWidth: 190,
+    minViewportWidth: 768,
     tiltDeg: 6.5,
-    getPosition: (w) => ({
-      x: Math.min(Math.max(240, w * 0.62), w - 215),
-      y: 118,
+    getPosition: (w, h, tw) => ({
+      x: Math.max(16, Math.min(w * 0.76, w - tw - 16)),
+      y: Math.max(120, h * 0.16),
     }),
   },
   {
     src: '/assets/spinach.png',
-    width: 300,
+    widthRatio: 0.2,
+    minWidth: 140,
+    maxWidth: 290,
+    minViewportWidth: 640,
     tiltDeg: -4.5,
-    getPosition: (_w, h, _tw, th) => ({ x: 48, y: Math.max(148, h - th - 48) }),
+    getPosition: (_w, h, _tw, th) => ({
+      x: 18,
+      y: Math.max(150, h - th - 28),
+    }),
   },
   {
     src: '/assets/pear.png',
-    width: 300,
+    widthRatio: 0.2,
+    minWidth: 140,
+    maxWidth: 290,
+    minViewportWidth: 1024,
     tiltDeg: 7.5,
     getPosition: (w, h, tw, th) => ({
-      x: Math.max(36, w - tw - 44),
-      y: Math.max(148, h - th - 40),
+      x: Math.max(18, w - tw - 24),
+      y: Math.max(150, h - th - 24),
     }),
   },
 ];
@@ -102,6 +128,8 @@ interface AsciiTile {
   cells: AsciiCell[];
   width: number;
   height: number;
+  cellSize: number;
+  minViewportWidth: number;
   baseTiltRad: number;
   swayAmpRad: number;
   swaySpeed: number;
@@ -140,17 +168,28 @@ function popColor(r: number, g: number, b: number): { ink: string; halo: string 
   };
 }
 
-function buildAsciiCellsFromImage(img: HTMLImageElement, targetWidth: number): {
-  cells: AsciiCell[];
-  width: number;
-  height: number;
-} {
+function getResponsiveTileWidth(cfg: TileConfig, viewportWidth: number): number {
+  const scaled = Math.round(viewportWidth * cfg.widthRatio);
+  return Math.max(cfg.minWidth, Math.min(cfg.maxWidth, scaled));
+}
+
+function getResponsiveCellSize(viewportWidth: number): number {
+  if (viewportWidth < 1024) return 8;
+  if (viewportWidth < 1440) return 7;
+  return 6;
+}
+
+function buildAsciiCellsFromImage(
+  img: HTMLImageElement,
+  targetWidth: number,
+  cellSize: number
+): { cells: AsciiCell[]; width: number; height: number } {
   const aspect = img.height / img.width || 1;
   const width = targetWidth;
-  const height = Math.max(90, Math.round(width * aspect));
+  const height = Math.max(72, Math.round(width * aspect));
 
-  const cols = Math.floor(width / CELL_SIZE);
-  const rows = Math.floor(height / CELL_SIZE);
+  const cols = Math.max(8, Math.floor(width / cellSize));
+  const rows = Math.max(8, Math.floor(height / cellSize));
 
   const offCanvas = document.createElement('canvas');
   offCanvas.width = cols;
@@ -183,8 +222,8 @@ function buildAsciiCellsFromImage(img: HTMLImageElement, targetWidth: number): {
 
       const palette = popColor(r, g, b);
       cells.push({
-        x: x * CELL_SIZE + CELL_SIZE / 2,
-        y: y * CELL_SIZE + CELL_SIZE / 2,
+        x: x * cellSize + cellSize / 2,
+        y: y * cellSize + cellSize / 2,
         char: GLYPHS[glyphIdx],
         color: palette.ink,
         haloColor: palette.halo,
@@ -205,9 +244,43 @@ function GroceryAsciiBgCanvas() {
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     let cancelled = false;
     let rafId = 0;
     let tiles: AsciiTile[] = [];
+    let loadedImages: Array<{ img: HTMLImageElement; cfg: TileConfig; index: number }> = [];
+    let currentBucket = '';
+
+    const getBreakpointBucket = (w: number) =>
+      w < 640 ? 'xs' : w < 768 ? 'sm' : w < 1024 ? 'md' : w < 1440 ? 'lg' : 'xl';
+
+    const rebuildTilesForViewport = (w: number) => {
+      const bucket = getBreakpointBucket(w);
+      if (bucket === currentBucket && tiles.length > 0) return;
+      currentBucket = bucket;
+
+      const cellSize = getResponsiveCellSize(w);
+      tiles = loadedImages
+        .map(({ img, cfg, index }) => {
+          const targetWidth = getResponsiveTileWidth(cfg, w);
+          const built = buildAsciiCellsFromImage(img, targetWidth, cellSize);
+          if (built.cells.length === 0) return null;
+          return {
+            ...built,
+            cellSize,
+            minViewportWidth: cfg.minViewportWidth,
+            baseTiltRad: (cfg.tiltDeg * Math.PI) / 180,
+            swayAmpRad: prefersReducedMotion ? 0 : (1.5 * Math.PI) / 180,
+            swaySpeed: 0.0011 + (index % 3) * 0.00022,
+            phase: index * 1.45,
+            getPosition: cfg.getPosition,
+          };
+        })
+        .filter((t): t is AsciiTile => t !== null);
+    };
 
     const resize = () => {
       const w = window.innerWidth;
@@ -219,6 +292,8 @@ function GroceryAsciiBgCanvas() {
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      rebuildTilesForViewport(w);
     };
 
     resize();
@@ -232,17 +307,24 @@ function GroceryAsciiBgCanvas() {
       ctx.clearRect(0, 0, w, h);
 
       if (tiles.length > 0) {
-        ctx.font = '800 6.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 2.4;
 
         for (const tile of tiles) {
+          if (w < tile.minViewportWidth) continue;
+
           const pos = tile.getPosition(w, h, tile.width, tile.height);
-          const swayAngle =
-            tile.baseTiltRad + Math.sin(now * tile.swaySpeed + tile.phase) * tile.swayAmpRad;
-          const swayY = Math.cos(now * tile.swaySpeed * 0.85 + tile.phase) * 4;
+          const swayAngle = prefersReducedMotion
+            ? tile.baseTiltRad
+            : tile.baseTiltRad + Math.sin(now * tile.swaySpeed + tile.phase) * tile.swayAmpRad;
+          const swayY = prefersReducedMotion
+            ? 0
+            : Math.cos(now * tile.swaySpeed * 0.85 + tile.phase) * 3.5;
+
+          const fontPx = Math.max(5.5, Math.min(7, tile.cellSize * 0.96));
+          ctx.font = `800 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+          ctx.lineWidth = Math.max(1.6, fontPx * 0.36);
 
           ctx.save();
           ctx.translate(pos.x + tile.width / 2, pos.y + tile.height / 2 + swayY);
@@ -251,18 +333,13 @@ function GroceryAsciiBgCanvas() {
 
           for (let i = 0; i < tile.cells.length; i++) {
             const c = tile.cells[i];
-            ctx.globalAlpha = 0.82;
+            ctx.globalAlpha = 0.72;
             ctx.strokeStyle = c.haloColor;
             ctx.strokeText(c.char, c.x, c.y);
 
-            ctx.globalAlpha = 0.96;
+            ctx.globalAlpha = 0.88;
             ctx.fillStyle = c.color;
             ctx.fillText(c.char, c.x, c.y);
-
-            if (c.isDense) {
-              ctx.globalAlpha = 0.62;
-              ctx.fillText(c.char, c.x + 0.5, c.y + 0.4);
-            }
           }
           ctx.restore();
         }
@@ -270,35 +347,35 @@ function GroceryAsciiBgCanvas() {
         ctx.globalAlpha = 1;
       }
 
-      rafId = window.requestAnimationFrame(draw);
+      if (!prefersReducedMotion) {
+        rafId = window.requestAnimationFrame(draw);
+      }
     };
 
     rafId = window.requestAnimationFrame(draw);
 
     Promise.all(
       GROCERY_TILE_CONFIGS.map(
-        (cfg, i) =>
-          new Promise<AsciiTile | null>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              const built = buildAsciiCellsFromImage(img, cfg.width);
-              if (built.cells.length === 0) return resolve(null);
-              resolve({
-                ...built,
-                baseTiltRad: (cfg.tiltDeg * Math.PI) / 180,
-                swayAmpRad: (1.6 * Math.PI) / 180,
-                swaySpeed: 0.0011 + (i % 3) * 0.00022,
-                phase: i * 1.45,
-                getPosition: cfg.getPosition,
-              });
-            };
-            img.onerror = () => resolve(null);
-            img.src = cfg.src;
-          })
+        (cfg, index) =>
+          new Promise<{ img: HTMLImageElement; cfg: TileConfig; index: number } | null>(
+            (resolve) => {
+              const img = new Image();
+              img.onload = () => resolve({ img, cfg, index });
+              img.onerror = () => resolve(null);
+              img.src = cfg.src;
+            }
+          )
       )
     ).then((results) => {
       if (cancelled) return;
-      tiles = results.filter((r): r is AsciiTile => r !== null);
+      loadedImages = results.filter(
+        (r): r is { img: HTMLImageElement; cfg: TileConfig; index: number } => r !== null
+      );
+      currentBucket = '';
+      rebuildTilesForViewport(window.innerWidth);
+      if (prefersReducedMotion) {
+        draw(performance.now());
+      }
     });
 
     return () => {
@@ -312,7 +389,7 @@ function GroceryAsciiBgCanvas() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 select-none bg-transparent"
+      className="pointer-events-none fixed inset-0 z-0 select-none bg-transparent opacity-65 sm:opacity-85"
     />
   );
 }
@@ -321,15 +398,11 @@ function ProductDetailLoadingScreen() {
   return (
     <div
       style={{ backgroundColor: OFF_WHITE }}
-      className="relative flex min-h-screen flex-col items-center justify-center px-6 pt-36 text-[#2b2a16] sm:pt-44"
+      className="relative flex min-h-screen flex-col items-center justify-center px-4 pt-28 text-[#2b2a16] sm:px-6 sm:pt-36"
     >
       <GroceryAsciiBgCanvas />
       <motion.div
-        animate={{
-          rotate: [0, -10, 10, -6, 6, 0],
-          scale: [1, 1.12, 0.94, 1.08, 1],
-          y: [0, -12, 2, -8, 0],
-        }}
+        animate={{ y: [0, -8, 0] }}
         transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
         className="relative z-10 flex flex-col items-center"
       >
@@ -371,6 +444,12 @@ function extractProduct(data: unknown): Product | null {
   return null;
 }
 
+function buildDicebearAvatar(seed: string): string {
+  return `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(
+    seed || 'GreenBasketStore'
+  )}`;
+}
+
 function ProductDetailContent({ params }: PageProps) {
   const { id } = use(params);
   const router = useRouter();
@@ -380,6 +459,7 @@ function ProductDetailContent({ params }: PageProps) {
   const [authChecked, setAuthChecked] = useState(false);
   const [sessionUser, setSessionUser] = useState<SessionUserInfo | null>(null);
   const [product, setProduct] = useState<Product | null>(null);
+  const [storeMeta, setStoreMeta] = useState<StoreProfileMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -416,9 +496,7 @@ function ProductDetailContent({ params }: PageProps) {
       }
 
       try {
-        const headers: HeadersInit = token
-          ? { Authorization: `Bearer ${token}` }
-          : {};
+        const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
 
         const res = await fetch(`${apiBase}/api/auth/me`, {
           cache: 'no-store',
@@ -497,6 +575,64 @@ function ProductDetailContent({ params }: PageProps) {
         if (!cancelled) {
           setProduct(parsedProduct);
         }
+
+        const rawProd = (data?.product || data?.data || parsedProduct) as Record<string, unknown>;
+        const directManagerId =
+          typeof rawProd.managerId === 'string' && rawProd.managerId.trim()
+            ? rawProd.managerId.trim()
+            : typeof rawProd.ownerId === 'string' && rawProd.ownerId.trim()
+              ? rawProd.ownerId.trim()
+              : '';
+
+        const storeName = String(parsedProduct.storeName || 'GreenBasket Flagship').trim();
+
+        // Resolve exact store profile ID + PFP for /profile/manager/[id]
+        const lookupCandidates = [
+          directManagerId
+            ? `${apiBase}/api/auth/user/${encodeURIComponent(directManagerId)}`
+            : null,
+          storeName
+            ? `${apiBase}/api/auth/manager-by-store?storeName=${encodeURIComponent(storeName)}`
+            : null,
+          parsedProduct.storeId
+            ? `${apiBase}/api/auth/user/${encodeURIComponent(parsedProduct.storeId)}`
+            : null,
+        ].filter((u): u is string => Boolean(u));
+
+        let resolvedMeta: StoreProfileMeta | null = null;
+        for (const url of lookupCandidates) {
+          try {
+            const metaRes = await fetch(url, { credentials: 'include' });
+            if (!metaRes.ok) continue;
+            const metaJson = await metaRes.json().catch(() => null);
+            const u = (metaJson?.user || metaJson?.data || metaJson) as Record<
+              string,
+              unknown
+            > | null;
+            const profileId = String(u?.id || u?._id || u?.authUserId || '').trim();
+            if (profileId) {
+              const photoUrl = String(u?.photoUrl || u?.image || '').trim();
+              resolvedMeta = {
+                profileId,
+                storeName: String(u?.storeName || storeName).trim(),
+                photoUrl,
+              };
+              break;
+            }
+          } catch {
+            // Try next candidate
+          }
+        }
+
+        if (!cancelled) {
+          setStoreMeta(
+            resolvedMeta || {
+              profileId: directManagerId || parsedProduct.storeId || storeName,
+              storeName,
+              photoUrl: '',
+            }
+          );
+        }
       } catch (err) {
         if (!cancelled) {
           const msg = err instanceof Error ? err.message : 'Could not load product.';
@@ -529,8 +665,8 @@ function ProductDetailContent({ params }: PageProps) {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width - 0.5;
     const py = (e.clientY - rect.top) / rect.height - 0.5;
-    tiltY.set(px * 14);
-    tiltX.set(-py * 14);
+    tiltY.set(px * 12);
+    tiltX.set(-py * 12);
   };
 
   const handleCrateLeave = () => {
@@ -633,43 +769,33 @@ function ProductDetailContent({ params }: PageProps) {
     return (
       <div
         style={{ backgroundColor: OFF_WHITE }}
-        className="relative flex min-h-screen flex-col items-center justify-center px-6 pt-36 text-center text-[#2b2a16] sm:pt-44"
+        className="relative flex min-h-screen flex-col items-center justify-center px-4 pt-28 text-center text-[#2b2a16] sm:px-6 sm:pt-36"
       >
         <GroceryAsciiBgCanvas />
         <motion.div
-          initial={{ opacity: 0, scale: 0.75, rotate: -6 }}
+          initial={{ opacity: 0, scale: 0.9, rotate: -3 }}
           animate={{ opacity: 1, scale: 1, rotate: 0 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 18 }}
-          className="relative z-10 max-w-md rounded-[2.2rem] border-2 border-[#394d22]/25 bg-[#FFFDF5] p-8 shadow-[0_10px_0_#e6ecd8]"
+          transition={{ type: 'spring', stiffness: 360, damping: 20 }}
+          className="relative z-10 w-full max-w-md rounded-[2.2rem] border-2 border-[#394d22]/25 bg-[#FFFDF5] p-6 shadow-[0_10px_0_#e6ecd8] sm:p-8"
         >
-          <motion.div
-            animate={{ rotate: [-8, 8, -8] }}
-            transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-            className="mx-auto mb-3 w-fit"
-          >
-            <AlertCircle className="h-9 w-9 text-[#de5b2d]" />
-          </motion.div>
+          <AlertCircle className="mx-auto mb-3 h-9 w-9 text-[#de5b2d]" />
           <h1 className="text-2xl font-black">Grocery not found</h1>
           <p className="mt-2 font-mono text-xs text-[#556B2F]">
             {error || 'This item is no longer available in the catalog.'}
           </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
-            <motion.div whileHover={{ scale: 1.08, rotate: -2 }} whileTap={{ scale: 0.92 }}>
-              <Link
-                href="/"
-                className="inline-block rounded-full border-2 border-[#394d22] px-5 py-2 font-mono text-xs font-bold uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
-              >
-                Home
-              </Link>
-            </motion.div>
-            <motion.div whileHover={{ scale: 1.08, rotate: 2 }} whileTap={{ scale: 0.92 }}>
-              <Link
-                href="/shop"
-                className="inline-block rounded-full bg-[#de5b2d] px-5 py-2 font-mono text-xs font-bold text-[#FFFDF5] uppercase transition hover:bg-[#556B2F]"
-              >
-                Shop
-              </Link>
-            </motion.div>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/"
+              className="inline-block rounded-full border-2 border-[#394d22] px-5 py-2 font-mono text-xs font-bold uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
+            >
+              Home
+            </Link>
+            <Link
+              href="/shop"
+              className="inline-block rounded-full bg-[#de5b2d] px-5 py-2 font-mono text-xs font-bold text-[#FFFDF5] uppercase transition hover:bg-[#556B2F]"
+            >
+              Shop
+            </Link>
           </div>
         </motion.div>
       </div>
@@ -691,58 +817,51 @@ function ProductDetailContent({ params }: PageProps) {
   const isOut = product.stock <= 0;
   const isLow = product.stock > 0 && product.stock <= 10;
 
+  const storeProfileHref = `/profile/manager/${encodeURIComponent(
+    storeMeta?.profileId || product.storeId || product.storeName
+  )}`;
+  const storePfpSrc =
+    storeMeta?.photoUrl && !storeMeta.photoUrl.includes('ui-avatars.com')
+      ? storeMeta.photoUrl
+      : buildDicebearAvatar(product.storeName);
+
   return (
     <div
       style={{ backgroundColor: OFF_WHITE }}
-      className="relative flex min-h-screen flex-col overflow-x-clip pt-36 pb-20 text-[#2b2a16] sm:pt-44"
+      className="relative flex min-h-screen flex-col overflow-x-clip pt-28 pb-16 text-[#2b2a16] sm:pt-36 sm:pb-20"
     >
       <GroceryAsciiBgCanvas />
 
       {/* Top Action Bar */}
       <motion.div
-        initial={{ opacity: 0, y: -24, scale: 0.94 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-        className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-4 sm:px-6"
+        initial={{ opacity: 0, y: -16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="relative z-10 mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6"
       >
         <Link
           href="/shop"
-          className="group inline-flex items-center gap-2.5 font-mono text-xs font-bold tracking-wider uppercase"
+          className="group inline-flex items-center gap-2 font-mono text-xs font-bold tracking-wider uppercase"
         >
-          <motion.span
-            whileHover={{ x: -5, rotate: -14, scale: 1.12 }}
-            whileTap={{ scale: 0.88 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 16 }}
-            className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#394d22] bg-[#FFFDF5] transition group-hover:bg-[#556B2F] group-hover:text-[#FFFDF5]"
-          >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#394d22] bg-[#FFFDF5] transition group-hover:bg-[#556B2F] group-hover:text-[#FFFDF5]">
             <ArrowLeft className="h-4 w-4" />
-          </motion.span>
-          <span className="rounded-full border-2 border-[#394d22] bg-[#FFFDF5] px-4 py-1.5 transition group-hover:-translate-y-0.5">
+          </span>
+          <span className="rounded-full border-2 border-[#394d22] bg-[#FFFDF5] px-3.5 py-1.5 transition group-hover:-translate-y-0.5 sm:px-4">
             Back to Shop
           </span>
         </Link>
 
-        <motion.span
-          animate={{ rotate: [-2, 2.5, -2], y: [0, -3, 0] }}
-          transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
-          className="rounded-full border-2 border-[#394d22] bg-[#e5b83b]/35 px-4 py-1 font-mono text-[11px] font-bold tracking-wider text-[#2b2a16] uppercase"
-        >
+        <span className="max-w-full truncate rounded-full border-2 border-[#394d22] bg-[#e5b83b]/35 px-3.5 py-1 font-mono text-[11px] font-bold tracking-wider text-[#2b2a16] uppercase sm:px-4">
           {product.category}
-        </motion.span>
+        </span>
       </motion.div>
 
       {/* Main Split Content */}
-      <main className="relative z-10 mx-auto w-full max-w-6xl flex-grow px-4 py-8 sm:px-6 md:py-12">
-        <div className="grid items-center gap-10 md:grid-cols-2 md:gap-14">
+      <main className="relative z-10 mx-auto w-full max-w-6xl flex-grow px-4 py-6 sm:px-6 md:py-12">
+        <div className="grid items-center gap-8 md:grid-cols-2 md:gap-12 lg:gap-14">
+          {/* Image Card */}
           <motion.div
-            initial={{ opacity: 0, y: 48, scale: 0.88, rotate: -5 }}
-            animate={{ opacity: 1, y: [0, -7, 0], scale: 1, rotate: 0 }}
-            transition={{
-              opacity: { duration: 0.45 },
-              scale: { type: 'spring', stiffness: 250, damping: 17 },
-              rotate: { type: 'spring', stiffness: 250, damping: 17 },
-              y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut', delay: 0.5 },
-            }}
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             style={{
               perspective: 900,
               rotateX: springX,
@@ -750,45 +869,33 @@ function ProductDetailContent({ params }: PageProps) {
             }}
             onMouseMove={handleCrateMove}
             onMouseLeave={handleCrateLeave}
+            className="min-w-0"
           >
-            <div className="rounded-[2.4rem] border-[2.5px] border-[#556B2F] bg-[#FFFDF5] p-4 shadow-[0_14px_0_#e6ecd8] sm:p-5">
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[1.8rem] border-2 border-[#394d22]/20 bg-[#f3efe2]">
+            <div className="rounded-[2rem] border-[2.5px] border-[#556B2F] bg-[#FFFDF5]/95 p-3.5 shadow-[0_12px_0_#e6ecd8] backdrop-blur-[2px] sm:rounded-[2.4rem] sm:p-5">
+              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] border-2 border-[#394d22]/20 bg-[#f3efe2] sm:rounded-[1.8rem]">
                 <motion.img
                   key={activeImage}
                   src={activeImage}
                   alt={product.name}
-                  initial={{ scale: 1.22, rotate: 3, opacity: 0 }}
-                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                  whileHover={{ scale: 1.07 }}
-                  transition={{ type: 'spring', stiffness: 240, damping: 20 }}
+                  initial={{ scale: 1.08, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  whileHover={{ scale: 1.05 }}
+                  transition={{ duration: 0.35 }}
                   className="h-full w-full object-cover"
                 />
                 {hasDiscount && (
-                  <motion.span
-                    initial={{ scale: 0, rotate: -28 }}
-                    animate={{
-                      scale: [1, 1.12, 1],
-                      rotate: [-4, 7, -4],
-                    }}
-                    transition={{
-                      scale: { duration: 2.1, repeat: Infinity, ease: 'easeInOut' },
-                      rotate: { duration: 2.6, repeat: Infinity, ease: 'easeInOut' },
-                    }}
-                    className="absolute top-3 right-3 rounded-full border-2 border-[#FFFDF5] bg-[#de5b2d] px-3.5 py-1 font-mono text-xs font-black text-[#FFFDF5] uppercase shadow-md"
-                  >
+                  <span className="absolute top-3 right-3 rounded-full border-2 border-[#FFFDF5] bg-[#de5b2d] px-3 py-1 font-mono text-[11px] font-black text-[#FFFDF5] uppercase shadow-md sm:px-3.5 sm:text-xs">
                     -{discountPct}% OFF
-                  </motion.span>
+                  </span>
                 )}
               </div>
 
               {gallery.length > 1 && (
                 <div className="mt-3.5 flex items-center gap-2 overflow-x-auto pb-1">
                   {gallery.map((imgUrl, idx) => (
-                    <motion.button
+                    <button
                       key={`${imgUrl}-${idx}`}
                       type="button"
-                      whileHover={{ y: -3, scale: 1.06 }}
-                      whileTap={{ scale: 0.92 }}
                       onClick={() => setActiveImageIndex(idx)}
                       className={`h-14 w-20 shrink-0 cursor-pointer overflow-hidden rounded-2xl border-2 transition ${
                         idx === activeImageIndex
@@ -796,21 +903,25 @@ function ProductDetailContent({ params }: PageProps) {
                           : 'border-[#394d22]/20 opacity-70 hover:opacity-100'
                       }`}
                     >
-                      <img src={imgUrl} alt={`View ${idx + 1}`} className="h-full w-full object-cover" />
-                    </motion.button>
+                      <img
+                        src={imgUrl}
+                        alt={`View ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
                   ))}
                 </div>
               )}
 
-              <div className="mt-4 flex items-center justify-between border-t border-dashed border-[#394d22]/25 pt-3.5">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#394d22]/25 pt-3.5">
                 <span className="font-mono text-xs font-bold tracking-wider text-[#556B2F] uppercase">
                   Price per {product.unit}
                 </span>
                 <motion.div
                   key={burstKey}
                   initial={{ scale: 1 }}
-                  animate={burstKey > 0 ? { scale: [1, 1.25, 0.95, 1.06, 1] } : undefined}
-                  transition={{ duration: 0.55 }}
+                  animate={burstKey > 0 ? { scale: [1, 1.2, 0.96, 1.05, 1] } : undefined}
+                  transition={{ duration: 0.45 }}
                   className="flex items-baseline gap-2"
                 >
                   <span className="text-2xl font-black text-[#2b2a16]">
@@ -826,71 +937,28 @@ function ProductDetailContent({ params }: PageProps) {
             </div>
           </motion.div>
 
+          {/* Details Column */}
           <motion.div
-            initial="hidden"
-            animate="visible"
-            variants={{
-              hidden: {},
-              visible: {
-                transition: { staggerChildren: 0.09, delayChildren: 0.1 },
-              },
-            }}
-            className="space-y-5 md:space-y-6"
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="min-w-0 space-y-5 md:space-y-6"
           >
             <div>
-              <motion.div
-                variants={{
-                  hidden: { opacity: 0, x: -24, rotate: -6 },
-                  visible: {
-                    opacity: 1,
-                    x: 0,
-                    rotate: 0,
-                    transition: { type: 'spring', stiffness: 360, damping: 18 },
-                  },
-                }}
-                whileHover={{ scale: 1.08, rotate: 2 }}
-                className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[#556B2F]/35 bg-[#e6ecd8]/70 px-3.5 py-1 font-mono text-[10px] font-bold tracking-wider text-[#394d22] uppercase"
-              >
-                <motion.span
-                  animate={{ rotate: [0, 25, -20, 0], scale: [1, 1.25, 1] }}
-                  transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-                >
-                  <Sparkles className="h-3 w-3 text-[#de5b2d]" />
-                </motion.span>
+              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[#556B2F]/35 bg-[#e6ecd8]/75 px-3.5 py-1 font-mono text-[10px] font-bold tracking-wider text-[#394d22] uppercase">
+                <Sparkles className="h-3 w-3 text-[#de5b2d]" />
                 <span>{product.category}</span>
-              </motion.div>
+              </div>
 
-              <motion.h1
-                variants={{
-                  hidden: { opacity: 0, y: 28, skewY: 3 },
-                  visible: {
-                    opacity: 1,
-                    y: 0,
-                    skewY: 0,
-                    transition: { type: 'spring', stiffness: 280, damping: 20 },
-                  },
-                }}
-                className="text-4xl font-black tracking-tight text-[#2b2a16] sm:text-5xl"
-              >
+              <h1 className="text-3xl font-black tracking-tight break-words text-[#2b2a16] sm:text-4xl lg:text-5xl">
                 {product.name}
-              </motion.h1>
+              </h1>
 
-              <motion.div
-                variants={{
-                  hidden: { opacity: 0, y: 16 },
-                  visible: { opacity: 1, y: 0, transition: { duration: 0.35 } },
-                }}
-                className="mt-3 flex flex-wrap items-center gap-2.5 font-mono text-xs font-semibold"
-              >
-                <motion.span
-                  whileHover={{ y: -3, rotate: -2 }}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-1.5 text-[#556B2F]"
-                >
+              <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#394d22]/20 bg-[#FFFDF5] px-3.5 py-1.5 text-[#556B2F]">
                   <Package className="h-3.5 w-3.5 text-[#de5b2d]" />
                   Unit: {product.unit}
-                </motion.span>
-                <motion.span
-                  whileHover={{ y: -3, rotate: 2 }}
+                </span>
+                <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 ${
                     isOut
                       ? 'border-[#de5b2d]/40 bg-[#de5b2d]/10 text-[#de5b2d]'
@@ -905,70 +973,47 @@ function ProductDetailContent({ params }: PageProps) {
                     : isLow
                       ? `Low Stock (${product.stock} left)`
                       : `In Stock (${product.stock})`}
-                </motion.span>
-              </motion.div>
+                </span>
+              </div>
             </div>
 
-            <motion.p
-              variants={{
-                hidden: { opacity: 0, y: 16 },
-                visible: { opacity: 1, y: 0, transition: { duration: 0.35 } },
-              }}
-              className="text-base leading-relaxed text-[#2b2a16]/85 sm:text-lg"
-            >
+            <p className="text-base leading-relaxed text-[#2b2a16]/85 sm:text-lg">
               {product.description || 'Freshly stocked grocery item ready for home delivery.'}
-            </motion.p>
+            </p>
 
-            <motion.div
-              variants={{
-                hidden: { opacity: 0, scale: 0.94, y: 18 },
-                visible: {
-                  opacity: 1,
-                  scale: 1,
-                  y: 0,
-                  transition: { type: 'spring', stiffness: 300, damping: 20 },
-                },
-              }}
-              whileHover={{ y: -4, rotate: -0.6 }}
-              className="flex items-center justify-between gap-4 rounded-[1.5rem] border-2 border-[#394d22]/25 bg-[#f4f7ee] p-4"
+            {/* Store Profile Card -> /profile/manager/[id] with exact store PFP */}
+            <Link
+              href={storeProfileHref}
+              className="group flex flex-col gap-3 rounded-[1.5rem] border-2 border-[#394d22]/25 bg-[#f4f7ee]/95 p-4 transition hover:-translate-y-0.5 hover:border-[#556B2F] sm:flex-row sm:items-center sm:justify-between sm:gap-4"
             >
-              <div className="flex items-center gap-3">
-                <motion.div
-                  whileHover={{ rotate: [0, -12, 12, 0] }}
-                  transition={{ duration: 0.5 }}
-                  className="flex h-11 w-11 items-center justify-center rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5] text-[#556B2F]"
-                >
-                  <Store className="h-5 w-5" />
-                </motion.div>
-                <div>
-                  <span className="block font-mono text-[10px] font-bold tracking-[0.18em] text-[#556B2F] uppercase">
-                    Fulfilled By
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-2xl border-2 border-[#394d22] bg-[#FFFDF5]">
+                  <img
+                    src={storePfpSrc}
+                    alt={`${product.storeName} profile`}
+                    className="h-full w-full object-cover"
+                    onError={(e) => {
+                      e.currentTarget.src = buildDicebearAvatar(product.storeName);
+                    }}
+                  />
+                </div>
+                <div className="min-w-0">
+                  <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-[0.18em] text-[#556B2F] uppercase">
+                    <Store className="h-3 w-3 text-[#de5b2d]" />
+                    Store Profile
                   </span>
-                  <p className="text-sm font-black text-[#2b2a16]">{product.storeName}</p>
+                  <p className="truncate text-sm font-black text-[#2b2a16] group-hover:text-[#556B2F]">
+                    {product.storeName}
+                  </p>
                 </div>
               </div>
-              <motion.div whileHover={{ scale: 1.07 }} whileTap={{ scale: 0.93 }}>
-                <Link
-                  href={`/shop?storeId=${encodeURIComponent(product.storeId)}`}
-                  className="inline-block rounded-full border border-[#394d22] bg-[#FFFDF5] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
-                >
-                  More from store
-                </Link>
-              </motion.div>
-            </motion.div>
+              <span className="inline-flex w-fit shrink-0 items-center rounded-full border border-[#394d22] bg-[#FFFDF5] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#394d22] uppercase transition group-hover:bg-[#556B2F] group-hover:text-[#FFFDF5]">
+                Visit Store
+              </span>
+            </Link>
 
-            <motion.div
-              variants={{
-                hidden: { opacity: 0, y: 24, scale: 0.92 },
-                visible: {
-                  opacity: 1,
-                  y: 0,
-                  scale: 1,
-                  transition: { type: 'spring', stiffness: 320, damping: 18 },
-                },
-              }}
-              className="relative pt-1"
-            >
+            {/* Add to Cart */}
+            <div className="relative pt-1">
               {blocksOwnStorePurchase ? (
                 <div className="rounded-[1.5rem] border-2 border-[#de5b2d]/40 bg-[#fef9ec] p-4 text-xs text-[#92400e]">
                   <p className="flex items-center gap-1.5 font-mono text-[11px] font-black uppercase">
@@ -989,11 +1034,10 @@ function ProductDetailContent({ params }: PageProps) {
                         className="pointer-events-none absolute inset-0 flex items-center justify-center"
                       >
                         {[
-                          { x: -110, y: -42, rot: -45, color: '#de5b2d' },
-                          { x: 115, y: -48, rot: 55, color: '#e5b83b' },
-                          { x: -75, y: -68, rot: -25, color: '#556B2F' },
-                          { x: 80, y: -66, rot: 35, color: '#de5b2d' },
-                          { x: 0, y: -76, rot: 0, color: '#4f772d' },
+                          { x: -90, y: -38, rot: -45, color: '#de5b2d' },
+                          { x: 95, y: -42, rot: 55, color: '#e5b83b' },
+                          { x: -65, y: -60, rot: -25, color: '#556B2F' },
+                          { x: 70, y: -58, rot: 35, color: '#de5b2d' },
                         ].map((p, i) => (
                           <motion.span
                             key={i}
@@ -1001,12 +1045,12 @@ function ProductDetailContent({ params }: PageProps) {
                             animate={{
                               x: p.x,
                               y: p.y,
-                              scale: [0.4, 1.4, 0],
+                              scale: [0.4, 1.3, 0],
                               opacity: [1, 1, 0],
                               rotate: p.rot,
                             }}
                             exit={{ opacity: 0 }}
-                            transition={{ duration: 0.68, ease: 'easeOut' }}
+                            transition={{ duration: 0.6, ease: 'easeOut' }}
                             style={{ backgroundColor: p.color }}
                             className="absolute h-3 w-3 rounded-full"
                           />
@@ -1019,9 +1063,8 @@ function ProductDetailContent({ params }: PageProps) {
                     type="button"
                     disabled={isOut || addingToCart}
                     onClick={handleAddToCart}
-                    whileHover={isOut || addingToCart ? undefined : { y: -5, scale: 1.025, rotate: -0.8 }}
-                    whileTap={isOut || addingToCart ? undefined : { scale: 0.92, rotate: 1 }}
-                    transition={{ type: 'spring', stiffness: 480, damping: 16 }}
+                    whileHover={isOut || addingToCart ? undefined : { y: -3, scale: 1.015 }}
+                    whileTap={isOut || addingToCart ? undefined : { scale: 0.96 }}
                     className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full border-2 border-[#394d22] bg-[#556B2F] px-6 py-4 font-mono text-xs font-black tracking-[0.16em] text-[#FFFDF5] uppercase shadow-[0_6px_0_#394d22] transition-colors hover:bg-[#de5b2d] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {addingToCart ? (
@@ -1031,19 +1074,14 @@ function ProductDetailContent({ params }: PageProps) {
                       </>
                     ) : (
                       <>
-                        <motion.span
-                          animate={isOut ? undefined : { rotate: [0, -14, 14, 0] }}
-                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-                        >
-                          <ShoppingBag className="h-4 w-4" />
-                        </motion.span>
+                        <ShoppingBag className="h-4 w-4" />
                         <span>{isOut ? 'Out of Stock' : 'Add to Cart'}</span>
                       </>
                     )}
                   </motion.button>
                 </>
               )}
-            </motion.div>
+            </div>
           </motion.div>
         </div>
       </main>

@@ -55,6 +55,7 @@ const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').re
 );
 
 type AdminTab = 'overview' | 'users' | 'products' | 'orders' | 'transactions';
+type UsersSubTab = 'users' | 'stores';
 type RoleFilter = 'all' | 'customer' | 'manager' | 'admin';
 type AuthStatus = 'checking' | 'unauthenticated' | 'forbidden' | 'admin';
 
@@ -153,6 +154,7 @@ const SORT_OPTIONS: { value: SortOption; label: string; emoji: string }[] = [
 interface UserRecord {
   _id: string;
   id?: string;
+  authUserId?: string;
   name: string;
   email: string;
   image?: string;
@@ -161,6 +163,28 @@ interface UserRecord {
   storeName?: string;
   isActive?: boolean;
   source?: 'auth' | 'users' | string;
+}
+
+interface StoreRecord {
+  _id?: string;
+  id?: string;
+  name?: string;
+  storeName?: string;
+  managerId?: string;
+  managerUserId?: string;
+  managerEmail?: string;
+  managerName?: string;
+}
+
+interface StoreDirectoryItem {
+  key: string;
+  name: string;
+  profileHref: string;
+  managerName?: string;
+  managerEmail?: string;
+  hasManager: boolean;
+  productCount: number;
+  source: 'api' | 'products';
 }
 
 interface ProductRecord {
@@ -627,7 +651,6 @@ function hasOffer(p: ProductRecord): boolean {
   );
 }
 
-// Store name is the ringleader; managerName stays stored on Product
 function getStoreLabel(p: ProductRecord): string {
   return (p.storeName || 'GreenBasket Flagship').trim();
 }
@@ -669,6 +692,7 @@ export default function AdminDashboardPage() {
   const { data: sessionData } = authClient.useSession();
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [usersSubTab, setUsersSubTab] = useState<UsersSubTab>('users');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profile, setProfile] = useState<SessionProfile | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
@@ -685,6 +709,7 @@ export default function AdminDashboardPage() {
   });
 
   const [users, setUsers] = useState<UserRecord[]>([]);
+  const [stores, setStores] = useState<StoreRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -697,6 +722,7 @@ export default function AdminDashboardPage() {
 
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [userSearch, setUserSearch] = useState('');
+  const [storeDirectorySearch, setStoreDirectorySearch] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   const [productSearch, setProductSearch] = useState('');
@@ -813,6 +839,7 @@ export default function AdminDashboardPage() {
         if (resolvedProfile.role !== 'admin') {
           setAuthStatus('forbidden');
           setUsers([]);
+          setStores([]);
           setProducts([]);
           setOrders([]);
           setTransactions([]);
@@ -881,7 +908,8 @@ export default function AdminDashboardPage() {
 
         if (storesRes?.ok) {
           const d = await storesRes.json().catch(() => null);
-          const list = extractArray<Record<string, unknown>>(d, ['stores', 'items']);
+          const list = extractArray<StoreRecord>(d, ['stores', 'items']);
+          setStores(list);
           if (Array.isArray(d?.stores) || Array.isArray(d)) {
             setStoreCountFromApi(list.length);
           }
@@ -932,16 +960,100 @@ export default function AdminDashboardPage() {
     void loadDashboard(false);
   }, [loadDashboard]);
 
-  const stats = useMemo<AggregatedStats>(() => {
-    if (aggStats) return aggStats;
+  const storeDirectory = useMemo<StoreDirectoryItem[]>(() => {
+    const byKey = new Map<string, StoreDirectoryItem>();
 
+    const managerByStoreKey = new Map<string, UserRecord>();
+    const managerById = new Map<string, UserRecord>();
+    for (const u of users) {
+      const uid = String(u.authUserId || u._id || u.id || '').trim();
+      if (uid) managerById.set(uid, u);
+      if (normalizeRole(u.role) === 'manager' && u.storeName?.trim()) {
+        managerByStoreKey.set(u.storeName.trim().toLowerCase(), u);
+      }
+    }
+
+    const productCountsByStore = new Map<string, number>();
+    for (const p of products) {
+      const label = getStoreLabel(p);
+      const key = label.toLowerCase();
+      productCountsByStore.set(key, (productCountsByStore.get(key) || 0) + 1);
+    }
+
+    for (const s of stores) {
+      const name = String(s.storeName || s.name || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const mgrId = String(s.managerId || s.managerUserId || '').trim();
+      const matchedMgr =
+        (mgrId ? managerById.get(mgrId) : undefined) || managerByStoreKey.get(key);
+      const resolvedManagerId = String(
+        matchedMgr?.authUserId || matchedMgr?._id || matchedMgr?.id || mgrId || ''
+      ).trim();
+
+      byKey.set(key, {
+        key,
+        name,
+        profileHref: resolvedManagerId
+          ? `/profile/manager/${encodeURIComponent(resolvedManagerId)}`
+          : `/profile/manager/${encodeURIComponent(name)}`,
+        managerName: matchedMgr?.name || s.managerName,
+        managerEmail: matchedMgr?.email || s.managerEmail,
+        hasManager: Boolean(resolvedManagerId || matchedMgr),
+        productCount: productCountsByStore.get(key) || 0,
+        source: 'api',
+      });
+    }
+
+    for (const [key, count] of productCountsByStore.entries()) {
+      if (byKey.has(key)) {
+        const existing = byKey.get(key)!;
+        existing.productCount = count;
+        continue;
+      }
+      const sampleProduct = products.find((p) => getStoreLabel(p).toLowerCase() === key);
+      const name = sampleProduct ? getStoreLabel(sampleProduct) : key;
+      const matchedMgr = managerByStoreKey.get(key);
+      const resolvedManagerId = String(
+        matchedMgr?.authUserId || matchedMgr?._id || matchedMgr?.id || ''
+      ).trim();
+
+      byKey.set(key, {
+        key,
+        name,
+        profileHref: resolvedManagerId
+          ? `/profile/manager/${encodeURIComponent(resolvedManagerId)}`
+          : `/profile/manager/${encodeURIComponent(name)}`,
+        managerName: matchedMgr?.name,
+        managerEmail: matchedMgr?.email,
+        hasManager: Boolean(resolvedManagerId || matchedMgr),
+        productCount: count,
+        source: 'products',
+      });
+    }
+
+    return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [products, stores, users]);
+
+  const filteredStores = useMemo(() => {
+    const q = storeDirectorySearch.trim().toLowerCase();
+    if (!q) return storeDirectory;
+    return storeDirectory.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        (s.managerName || '').toLowerCase().includes(q) ||
+        (s.managerEmail || '').toLowerCase().includes(q)
+    );
+  }, [storeDirectory, storeDirectorySearch]);
+
+  const stats = useMemo<AggregatedStats>(() => {
     const customers = users.filter((u) => normalizeRole(u.role) === 'customer');
     const managers = users.filter((u) => normalizeRole(u.role) === 'manager');
 
     const storeSet = new Set<string>();
     for (const p of products) {
-      if (p.storeId) storeSet.add(String(p.storeId));
-      else if (p.storeName?.trim()) storeSet.add(p.storeName.trim().toLowerCase());
+      const normalizedStore = p.storeName?.trim().toLowerCase();
+      if (normalizedStore) storeSet.add(normalizedStore);
     }
 
     let pendingOrders = 0;
@@ -957,17 +1069,20 @@ export default function AdminDashboardPage() {
       else if (info.bucket === 'cancelled') cancelledOrders += 1;
     }
 
+    const fallbackStoreCount =
+      storeCountFromApi ?? (products.length > 0 ? storeSet.size : aggStats?.storeCount ?? 0);
+
     return {
-      customerCount: customers.length,
-      managerCount: managers.length,
-      storeCount: storeCountFromApi ?? storeSet.size,
-      productCount: products.length,
-      orderCount: orders.length,
-      pendingOrders,
-      activeOrders,
-      deliveredOrders,
-      cancelledOrders,
-      paidRevenue: txSummary.paidRevenue,
+      customerCount: aggStats?.customerCount ?? customers.length,
+      managerCount: aggStats?.managerCount ?? managers.length,
+      storeCount: aggStats?.storeCount ?? fallbackStoreCount,
+      productCount: aggStats?.productCount ?? products.length,
+      orderCount: aggStats?.orderCount ?? orders.length,
+      pendingOrders: aggStats?.pendingOrders ?? pendingOrders,
+      activeOrders: aggStats?.activeOrders ?? activeOrders,
+      deliveredOrders: aggStats?.deliveredOrders ?? deliveredOrders,
+      cancelledOrders: aggStats?.cancelledOrders ?? cancelledOrders,
+      paidRevenue: aggStats?.paidRevenue ?? txSummary.paidRevenue,
     };
   }, [aggStats, orders, products, storeCountFromApi, txSummary.paidRevenue, users]);
 
@@ -1409,10 +1524,75 @@ export default function AdminDashboardPage() {
               </div>
 
               <nav aria-label="Admin Dashboard" className="mt-4 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('overview');
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
+                    tab === 'overview'
+                      ? 'bg-[#556B2F] text-[#FFFDF5]'
+                      : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <LayoutDashboard className="h-4 w-4" />
+                    <span>Overview</span>
+                  </span>
+                </button>
+
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('users');
+                      setUsersSubTab('users');
+                      setSidebarOpen(false);
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold tracking-wide transition ${
+                      tab === 'users' && usersSubTab === 'users'
+                        ? 'bg-[#556B2F] text-[#FFFDF5]'
+                        : 'text-[#2b2a16]/80 hover:bg-[#eef3e2]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Users className="h-4 w-4" />
+                      <span>Users &amp; Managers</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('users');
+                      setUsersSubTab('stores');
+                      setSidebarOpen(false);
+                    }}
+                    className={`ml-4 flex w-[calc(100%-1rem)] cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-[11px] font-bold tracking-wide transition ${
+                      tab === 'users' && usersSubTab === 'stores'
+                        ? 'bg-[#556B2F] text-[#FFFDF5]'
+                        : 'text-[#2b2a16]/75 hover:bg-[#eef3e2]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Store className="h-3.5 w-3.5" />
+                      <span>Stores</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                        tab === 'users' && usersSubTab === 'stores'
+                          ? 'bg-[#FFFDF5]/20 text-[#FFFDF5]'
+                          : 'bg-[#eef3e2] text-[#394d22]'
+                      }`}
+                    >
+                      {storeDirectory.length}
+                    </span>
+                  </button>
+                </div>
+
                 {(
                   [
-                    ['overview', 'Overview', LayoutDashboard],
-                    ['users', 'Users & Managers', Users],
                     ['products', 'All Products', Package],
                     ['orders', 'All Orders', ClipboardList],
                     ['transactions', 'Transactions', Receipt],
@@ -1489,7 +1669,9 @@ export default function AdminDashboardPage() {
                   {tab === 'overview'
                     ? 'Platform Overview'
                     : tab === 'users'
-                      ? 'Users & Managers'
+                      ? usersSubTab === 'stores'
+                        ? 'All Stores'
+                        : 'Users & Managers'
                       : tab === 'products'
                         ? 'All Products'
                         : tab === 'orders'
@@ -1642,132 +1824,231 @@ export default function AdminDashboardPage() {
               </div>
             ) : tab === 'users' ? (
               <div className="space-y-4 rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {(
-                      [
-                        ['all', 'All Users'],
-                        ['customer', 'Customers'],
-                        ['manager', 'Managers'],
-                        ['admin', 'Admins'],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setRoleFilter(key)}
-                        className={`cursor-pointer rounded-full px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
-                          roleFilter === key
-                            ? 'bg-[#556B2F] text-[#FFFDF5]'
-                            : 'border border-[#394d22]/15 bg-[#eef3e2]/70 text-[#394d22]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative w-full max-w-xs">
-                    <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#556B2F]" />
-                    <input
-                      type="text"
-                      value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder="Search name, email, store..."
-                      className="w-full rounded-full border border-[#394d22]/20 bg-[#FFFDF5] py-2 pr-4 pl-9 text-xs outline-none focus:border-[#556B2F]"
-                    />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[#394d22]/15 pb-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setUsersSubTab('users')}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 font-mono text-[11px] font-black uppercase transition ${
+                        usersSubTab === 'users'
+                          ? 'bg-[#556B2F] text-[#FFFDF5]'
+                          : 'border border-[#394d22]/20 bg-[#eef3e2]/70 text-[#394d22]'
+                      }`}
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      Users &amp; Managers ({users.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUsersSubTab('stores')}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 font-mono text-[11px] font-black uppercase transition ${
+                        usersSubTab === 'stores'
+                          ? 'bg-[#556B2F] text-[#FFFDF5]'
+                          : 'border border-[#394d22]/20 bg-[#eef3e2]/70 text-[#394d22]'
+                      }`}
+                    >
+                      <Store className="h-3.5 w-3.5" />
+                      All Stores ({storeDirectory.length})
+                    </button>
                   </div>
                 </div>
 
-                {sectionErrors.users && (
-                  <ErrorRetryBanner
-                    message={sectionErrors.users}
-                    onRetry={() => void loadDashboard(true)}
-                  />
-                )}
+                {usersSubTab === 'stores' ? (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs font-semibold text-[#2b2a16]/70">
+                        Click any store to open its manager profile.
+                      </p>
+                      <div className="relative w-full max-w-xs">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#556B2F]" />
+                        <input
+                          type="text"
+                          value={storeDirectorySearch}
+                          onChange={(e) => setStoreDirectorySearch(e.target.value)}
+                          placeholder="Search store or manager..."
+                          className="w-full rounded-full border border-[#394d22]/20 bg-[#FFFDF5] py-2 pr-4 pl-9 text-xs outline-none focus:border-[#556B2F]"
+                        />
+                      </div>
+                    </div>
 
-                {filteredUsers.length === 0 ? (
-                  <div className="rounded-2xl bg-[#eef3e2]/60 p-8 text-center text-xs font-semibold text-[#394d22]/75">
-                    No users match this filter.
+                    {filteredStores.length === 0 ? (
+                      <div className="rounded-2xl bg-[#eef3e2]/60 p-8 text-center text-xs font-semibold text-[#394d22]/75">
+                        No stores match this search.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {filteredStores.map((st) => (
+                          <Link
+                            key={st.key}
+                            href={st.profileHref}
+                            className="group flex items-center justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4 transition hover:border-[#556B2F] hover:bg-[#eef3e2]/45"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Store className="h-4 w-4 shrink-0 text-[#556B2F]" />
+                                <p className="truncate text-sm font-extrabold text-[#2b2a16] group-hover:text-[#394d22]">
+                                  {st.name}
+                                </p>
+                              </div>
+                              <p className="mt-1 truncate text-xs text-[#2b2a16]/65">
+                                {st.hasManager
+                                  ? `Manager: ${st.managerName || st.managerEmail || 'Assigned'}`
+                                  : 'No assigned manager (Storefront)'}
+                              </p>
+                              <p className="mt-1 font-mono text-[10px] font-bold text-[#556B2F] uppercase">
+                                {st.productCount} {st.productCount === 1 ? 'product' : 'products'}
+                              </p>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#394d22]/20 bg-[#eef3e2] px-3 py-1.5 font-mono text-[10px] font-bold text-[#394d22] uppercase transition group-hover:bg-[#556B2F] group-hover:text-[#FFFDF5]">
+                              <ExternalLink className="h-3 w-3" />
+                              Visit
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="space-y-3">
-                    {filteredUsers.map((u) => {
-                      const id = u._id || u.id || u.email;
-                      const active = u.isActive ?? true;
-                      const role = normalizeRole(u.role);
-                      const isSelf =
-                        u.email.toLowerCase().trim() === displayEmail.toLowerCase().trim();
-                      const isProtectedAdmin = role === 'admin';
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['all', 'All Users'],
+                            ['customer', 'Customers'],
+                            ['manager', 'Managers'],
+                            ['admin', 'Admins'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setRoleFilter(key)}
+                            className={`cursor-pointer rounded-full px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
+                              roleFilter === key
+                                ? 'bg-[#556B2F] text-[#FFFDF5]'
+                                : 'border border-[#394d22]/15 bg-[#eef3e2]/70 text-[#394d22]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="relative w-full max-w-xs">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#556B2F]" />
+                        <input
+                          type="text"
+                          value={userSearch}
+                          onChange={(e) => setUserSearch(e.target.value)}
+                          placeholder="Search name, email, store..."
+                          className="w-full rounded-full border border-[#394d22]/20 bg-[#FFFDF5] py-2 pr-4 pl-9 text-xs outline-none focus:border-[#556B2F]"
+                        />
+                      </div>
+                    </div>
 
-                      return (
-                        <div
-                          key={id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-sm font-extrabold">{u.name}</p>
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                                  active
-                                    ? 'bg-[#eef3e2] text-[#394d22]'
-                                    : 'bg-[#fef2f2] text-[#9b2c2c]'
-                                }`}
-                              >
-                                {active ? 'Active' : 'Blocked'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#2b2a16]/65">
-                              {u.email}
-                              {u.storeName ? ` · ${u.storeName}` : ''}
-                            </p>
-                          </div>
+                    {sectionErrors.users && (
+                      <ErrorRetryBanner
+                        message={sectionErrors.users}
+                        onRetry={() => void loadDashboard(true)}
+                      />
+                    )}
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            <CuteDropdown
-                              value={role}
-                              onChange={(next) =>
-                                void handleChangeUserRole(u, normalizeRole(next))
-                              }
-                              options={ROLE_OPTIONS}
-                              ariaLabel={`Change role for ${u.name}`}
-                              menuHeaderTitle="Assign Role"
-                              menuHeaderBadge="3 roles"
-                              disabled={busyUserId === id || isSelf}
-                              className="w-36"
-                              menuMinWidthClass="min-w-[180px]"
-                              alignRight
-                            />
+                    {filteredUsers.length === 0 ? (
+                      <div className="rounded-2xl bg-[#eef3e2]/60 p-8 text-center text-xs font-semibold text-[#394d22]/75">
+                        No users match this filter.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {filteredUsers.map((u) => {
+                          const id = u._id || u.id || u.email;
+                          const active = u.isActive ?? true;
+                          const role = normalizeRole(u.role);
+                          const isSelf =
+                            u.email.toLowerCase().trim() === displayEmail.toLowerCase().trim();
+                          const isProtectedAdmin = role === 'admin';
+                          const managerProfileId = String(u.authUserId || u._id || u.id || '').trim();
 
-                            {isProtectedAdmin ? (
-                              <span className="rounded-xl border border-[#556B2F]/25 bg-[#eef3e2] px-3 py-1.5 font-mono text-[10px] font-bold text-[#556B2F] uppercase">
-                                Protected
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busyUserId === id}
-                                onClick={() => void handleToggleBlockUser(u)}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition disabled:opacity-50 ${
-                                  active
-                                    ? 'border-[#9b2c2c]/30 bg-[#fef2f2] text-[#9b2c2c] hover:bg-[#9b2c2c] hover:text-[#FFFDF5]'
-                                    : 'border-[#556B2F]/35 bg-[#eef3e2] text-[#394d22] hover:bg-[#556B2F] hover:text-[#FFFDF5]'
-                                }`}
-                              >
-                                {busyUserId === id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : active ? (
-                                  <Ban className="h-3 w-3" />
-                                ) : (
-                                  <Check className="h-3 w-3" />
+                          return (
+                            <div
+                              key={id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#394d22]/15 bg-[#FFFDF5] p-4"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="text-sm font-extrabold">{u.name}</p>
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                                      active
+                                        ? 'bg-[#eef3e2] text-[#394d22]'
+                                        : 'bg-[#fef2f2] text-[#9b2c2c]'
+                                    }`}
+                                  >
+                                    {active ? 'Active' : 'Blocked'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-[#2b2a16]/65">
+                                  {u.email}
+                                  {u.storeName ? ` · ${u.storeName}` : ''}
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                {role === 'manager' && managerProfileId && (
+                                  <Link
+                                    href={`/profile/manager/${encodeURIComponent(managerProfileId)}`}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-[#394d22]/25 bg-[#eef3e2] px-3 py-1.5 font-mono text-[10px] font-bold text-[#394d22] uppercase transition hover:bg-[#556B2F] hover:text-[#FFFDF5]"
+                                  >
+                                    <Store className="h-3 w-3" />
+                                    Store Profile
+                                  </Link>
                                 )}
-                                {active ? 'Block' : 'Unblock'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+
+                                <CuteDropdown
+                                  value={role}
+                                  onChange={(next) =>
+                                    void handleChangeUserRole(u, normalizeRole(next))
+                                  }
+                                  options={ROLE_OPTIONS}
+                                  ariaLabel={`Change role for ${u.name}`}
+                                  menuHeaderTitle="Assign Role"
+                                  menuHeaderBadge="3 roles"
+                                  disabled={busyUserId === id || isSelf}
+                                  className="w-36"
+                                  menuMinWidthClass="min-w-[180px]"
+                                  alignRight
+                                />
+
+                                {isProtectedAdmin ? (
+                                  <span className="rounded-xl border border-[#556B2F]/25 bg-[#eef3e2] px-3 py-1.5 font-mono text-[10px] font-bold text-[#556B2F] uppercase">
+                                    Protected
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyUserId === id}
+                                    onClick={() => void handleToggleBlockUser(u)}
+                                    className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition disabled:opacity-50 ${
+                                      active
+                                        ? 'border-[#9b2c2c]/30 bg-[#fef2f2] text-[#9b2c2c] hover:bg-[#9b2c2c] hover:text-[#FFFDF5]'
+                                        : 'border-[#556B2F]/35 bg-[#eef3e2] text-[#394d22] hover:bg-[#556B2F] hover:text-[#FFFDF5]'
+                                    }`}
+                                  >
+                                    {busyUserId === id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : active ? (
+                                      <Ban className="h-3 w-3" />
+                                    ) : (
+                                      <Check className="h-3 w-3" />
+                                    )}
+                                    {active ? 'Block' : 'Unblock'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

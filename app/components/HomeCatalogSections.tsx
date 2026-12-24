@@ -508,9 +508,6 @@ export default function HomeCatalogSections({
     [onAddToCart, openCartOnAdd, syncCartQtyMap]
   );
 
-  const firstFeaturedHref = featured[0] ? `/products/${featured[0]._id}` : '/shop';
-  const firstOfferHref = offers[0] ? `/products/${offers[0]._id}` : '/shop';
-
   return (
     <div className="relative mx-auto max-w-6xl space-y-20 px-4 py-12 sm:px-6">
       <CatalogAsciiBackdrop />
@@ -556,7 +553,7 @@ export default function HomeCatalogSections({
             <div className="mt-10 flex flex-col items-center">
               <span aria-hidden="true" className="h-4 w-[2px] bg-[#394d22]" />
               <Link
-                href={firstFeaturedHref}
+                href="/shop"
                 style={{
                   clipPath: 'polygon(10% 0%, 90% 0%, 100% 50%, 90% 100%, 10% 100%, 0% 50%)',
                 }}
@@ -612,7 +609,7 @@ export default function HomeCatalogSections({
             <div className="mt-10 flex flex-col items-center">
               <span aria-hidden="true" className="h-4 w-[2px] bg-[#394d22]" />
               <Link
-                href={firstOfferHref}
+                href="/shop"
                 style={{
                   clipPath: 'polygon(10% 0%, 90% 0%, 100% 50%, 90% 100%, 10% 100%, 0% 50%)',
                 }}
