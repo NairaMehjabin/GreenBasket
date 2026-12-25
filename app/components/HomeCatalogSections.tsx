@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import GroceryCard from './GroceryCard';
-import type { Product } from '@/types/product';
+import type { Product } from '../../types/product';
 import type { CartItem } from './Cart';
 
 interface HomeCatalogSectionsProps {
@@ -322,9 +322,9 @@ function SkeletonGrid({ count = 3 }: { count?: number }) {
 
 function getEffectivePrice(product: Product): number {
   const p = product as Product & {
-    discountPrice?: number;
-    discountedPrice?: number;
-    salePrice?: number;
+    discountPrice?: number | null;
+    discountedPrice?: number | null;
+    salePrice?: number | null;
   };
   const candidate = p.discountPrice ?? p.discountedPrice ?? p.salePrice;
   if (typeof candidate === 'number' && candidate > 0 && candidate < product.price) {
@@ -335,7 +335,7 @@ function getEffectivePrice(product: Product): number {
 
 function getProductImage(product: Product): string {
   const p = product as Product & { images?: string[]; imageUrl?: string };
-  return product.image || p.imageUrl || p.images?.[0] || '/assets/logo.png';
+  return p.imageUrl || p.images?.[0] || '/assets/logo.png';
 }
 
 function readCartFromStorage(): CartItem[] {

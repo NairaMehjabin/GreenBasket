@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Check, Minus, Plus, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { authClient } from '../../lib/authClient';
-import type { Product } from './types/product';
+import type { Product } from '../../types/product';
 
 interface GroceryCardProps {
   product: Product;

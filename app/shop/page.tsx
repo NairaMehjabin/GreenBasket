@@ -401,12 +401,7 @@ function getStoreLabel(product: ExtendedProduct): string {
 }
 
 function getProductImage(product: ExtendedProduct): string {
-  return (
-    product.image ||
-    product.imageUrl ||
-    product.images?.[0] ||
-    '/assets/logo.png'
-  );
+  return product.imageUrl || product.images?.[0] || '/assets/logo.png';
 }
 
 function getCreatedTimestamp(product: ExtendedProduct): number {
@@ -879,7 +874,6 @@ export default function ShopPage() {
             )}
           </div>
 
-          {/* Row 1: Name Search, Store Search, Cute Sort Dropdown */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
             <label className="relative md:col-span-5">
               <span className="sr-only">Search by product name</span>
@@ -924,7 +918,6 @@ export default function ShopPage() {
             />
           </div>
 
-          {/* Row 2: Cute Category Dropdown, Cute Store Dropdown, Min/Max Price, Toggles */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <CuteDropdown
               value={selectedCategory}

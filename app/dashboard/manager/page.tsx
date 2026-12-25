@@ -43,6 +43,7 @@ import {
   ExternalLink,
   ShieldAlert,
   Lock,
+  type LucideIcon,
 } from 'lucide-react';
 import { authClient } from '@/lib/authClient';
 
@@ -600,6 +601,20 @@ export default function ManagerDashboardPage() {
     };
   }, [products, orders, orderCounts]);
 
+  const overviewStatCards = useMemo<Array<[string, string | number, LucideIcon, string]>>(
+    () => [
+      ['Total Products', inventoryStats.totalProducts, Boxes, 'bg-[#FFFDF5]/90'],
+      ['Available', inventoryStats.available, CheckCircle2, 'bg-[#eef3e2]/85'],
+      ['Low Stock', inventoryStats.lowStock, AlertTriangle, 'bg-[#fef9ec]/85'],
+      ['Out of Stock', inventoryStats.outOfStock, Ban, 'bg-[#fef2f2]/80'],
+      ['Total Orders', inventoryStats.totalOrders, PackageCheck, 'bg-[#FFFDF5]/90'],
+      ['Pending Orders', inventoryStats.pendingOrders, Loader2, 'bg-[#fef9ec]/85'],
+      ['Completed', inventoryStats.completedOrders, CheckCircle2, 'bg-[#eef3e2]/85'],
+      ['Total Sales', `৳${inventoryStats.totalSales.toLocaleString()}`, TrendingUp, 'bg-[#FFFDF5]/90'],
+    ],
+    [inventoryStats]
+  );
+
   const chartData = useMemo(
     () => [
       { name: 'Total SKU', value: inventoryStats.totalProducts },
@@ -1046,30 +1061,18 @@ export default function ManagerDashboardPage() {
             {tab === 'overview' && (
               <div className="space-y-6">
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                  {[
-                    ['Total Products', inventoryStats.totalProducts, Boxes, 'bg-[#FFFDF5]/90'],
-                    ['Available', inventoryStats.available, CheckCircle2, 'bg-[#eef3e2]/85'],
-                    ['Low Stock', inventoryStats.lowStock, AlertTriangle, 'bg-[#fef9ec]/85'],
-                    ['Out of Stock', inventoryStats.outOfStock, Ban, 'bg-[#fef2f2]/80'],
-                    ['Total Orders', inventoryStats.totalOrders, PackageCheck, 'bg-[#FFFDF5]/90'],
-                    ['Pending Orders', inventoryStats.pendingOrders, Loader2, 'bg-[#fef9ec]/85'],
-                    ['Completed', inventoryStats.completedOrders, CheckCircle2, 'bg-[#eef3e2]/85'],
-                    ['Total Sales', `৳${inventoryStats.totalSales.toLocaleString()}`, TrendingUp, 'bg-[#FFFDF5]/90'],
-                  ].map(([label, val, Icon, surface]) => {
-                    const Comp = Icon as React.ElementType;
-                    return (
-                      <div
-                        key={String(label)}
-                        className={`rounded-2xl border border-[#394d22]/15 ${surface} p-5`}
-                      >
-                        <div className="flex items-center justify-between text-[#556B2F]">
-                          <span className="font-mono text-[10px] font-bold uppercase">{label}</span>
-                          <Comp className="h-4 w-4 text-[#de5b2d]" />
-                        </div>
-                        <p className="mt-2 text-2xl font-black">{val}</p>
+                  {overviewStatCards.map(([label, val, Icon, surface]) => (
+                    <div
+                      key={label}
+                      className={`rounded-2xl border border-[#394d22]/15 ${surface} p-5`}
+                    >
+                      <div className="flex items-center justify-between text-[#556B2F]">
+                        <span className="font-mono text-[10px] font-bold uppercase">{label}</span>
+                        <Icon className="h-4 w-4 text-[#de5b2d]" />
                       </div>
-                    );
-                  })}
+                      <p className="mt-2 text-2xl font-black">{val}</p>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="rounded-3xl border border-[#394d22]/15 bg-[#FFFDF5]/90 p-5">
