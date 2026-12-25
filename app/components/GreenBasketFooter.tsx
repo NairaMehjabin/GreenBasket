@@ -4,7 +4,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowUp, Lock, LogOut, ShieldCheck, Sparkles, Store } from 'lucide-react';
+import {
+  ArrowUp,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+  Store,
+} from 'lucide-react';
 import { authClient } from '../../lib/authClient';
 import type { NavbarUser, UserRole } from './GreenBasketNavbar';
 
@@ -43,6 +50,64 @@ function normalizeRole(role?: string): UserRole {
   if (val === 'admin') return 'admin';
   if (val === 'manager' || val === 'store_manager' || val === 'vendor') return 'manager';
   return 'customer';
+}
+
+function XBrandIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+    </svg>
+  );
+}
+
+function InstagramBrandIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+    </svg>
+  );
+}
+
+function FacebookBrandIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M13.5 22v-8.2h2.76l.41-3.2H13.5V8.56c0-.93.26-1.56 1.59-1.56h1.7V4.14A22.7 22.7 0 0 0 14.32 4c-2.45 0-4.13 1.5-4.13 4.24v2.36H7.42v3.2h2.77V22h3.31Z" />
+    </svg>
+  );
+}
+
+function YoutubeBrandIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M21.58 7.19a2.75 2.75 0 0 0-1.94-1.95C17.93 4.78 12 4.78 12 4.78s-5.93 0-7.64.46A2.75 2.75 0 0 0 2.42 7.19 28.8 28.8 0 0 0 1.96 12a28.8 28.8 0 0 0 .46 4.81 2.75 2.75 0 0 0 1.94 1.95c1.71.46 7.64.46 7.64.46s5.93 0 7.64-.46a2.75 2.75 0 0 0 1.94-1.95A28.8 28.8 0 0 0 22.04 12a28.8 28.8 0 0 0-.46-4.81ZM10 15.02V8.98L15.2 12 10 15.02Z" />
+    </svg>
+  );
 }
 
 interface SnakyTomatoConfig {
@@ -333,8 +398,35 @@ export default function GreenBasketFooter({
     return items;
   }, [activeUser, dashboardHref, isAuthenticated, profileHref]);
 
+  const socialItems = [
+    {
+      id: 'x',
+      label: 'X',
+      hoverClass: 'hover:border-[#394d22] hover:bg-[#394d22] hover:text-[#FFFDF5]',
+      icon: <XBrandIcon className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'instagram',
+      label: 'Instagram',
+      hoverClass: 'hover:border-[#de5b2d] hover:bg-[#de5b2d] hover:text-[#FFFDF5]',
+      icon: <InstagramBrandIcon className="h-4 w-4" />,
+    },
+    {
+      id: 'facebook',
+      label: 'Facebook',
+      hoverClass: 'hover:border-[#556B2F] hover:bg-[#556B2F] hover:text-[#FFFDF5]',
+      icon: <FacebookBrandIcon className="h-4 w-4" />,
+    },
+    {
+      id: 'youtube',
+      label: 'YouTube',
+      hoverClass: 'hover:border-[#de5b2d] hover:bg-[#de5b2d] hover:text-[#FFFDF5]',
+      icon: <YoutubeBrandIcon className="h-4 w-4" />,
+    },
+  ];
+
   return (
-    <footer className="relative mt-8 w-full overflow-visible bg-[#eef3e2] pt-10 pb-8 text-[#2b2a16] select-none">
+    <footer className="relative mt-24 w-full overflow-visible bg-[#eef3e2] pt-10 pb-8 text-[#2b2a16] select-none">
       <div className="pointer-events-none absolute top-0 left-0 h-[112px] w-full -translate-y-[108px] overflow-hidden bg-[#FFFDF5] leading-none">
         <motion.div
           animate={{ x: ['-2%', '2%', '-2%'] }}
@@ -393,6 +485,19 @@ export default function GreenBasketFooter({
                   ? `Signed in · ${activeUser.name} (${ROLE_LABEL[activeUser.role]})`
                   : 'Guest Mode · Public Catalog'}
               </span>
+            </div>
+            <div className="flex items-center gap-2 pt-1" aria-label="Social links">
+              {socialItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={item.label}
+                  title={item.label}
+                  className={`inline-flex h-9 w-9 cursor-default items-center justify-center rounded-full border border-[#394d22]/25 bg-[#FFFDF5] text-[#394d22] transition ${item.hoverClass}`}
+                >
+                  {item.icon}
+                </button>
+              ))}
             </div>
           </div>
 
